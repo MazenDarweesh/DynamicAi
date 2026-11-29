@@ -65,20 +65,23 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         if (!_queryTables.ContainsKey(node))
             _queryTables[node] = new List<(string TableName, string? Alias)>();
 
-        if (!_topInjected && node.TopRowFilter == null && node.OffsetClause == null)
+        bool isOutermost = _outermostQuerySpec != null
+            ? ReferenceEquals(node, _outermostQuerySpec)
+            : _queryStack.Count == 1;
+
+        if (isOutermost && !_topInjected)
         {
-            node.TopRowFilter = new TopRowFilter
+            if (node.TopRowFilter == null && node.OffsetClause == null)
             {
-                Expression = new IntegerLiteral { Value = _topRows.ToString() }
-            };
+                node.TopRowFilter = new TopRowFilter
+                {
+                    Expression = new IntegerLiteral { Value = _topRows.ToString() }
+                };
+            }
             _topInjected = true;
         }
 
         node.AcceptChildren(this);
-
-        bool isOutermost = _outermostQuerySpec != null
-            ? ReferenceEquals(node, _outermostQuerySpec)
-            : _queryStack.Count == 1;
 
         if (isOutermost && !_companyFilterApplied && _enforceCompanyFilter && _companyId.HasValue)
         {
@@ -294,13 +297,34 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         var tailExpr = ParseConditionExpression(condition);
         if (tailExpr == null) return;
 
-        if (!string.IsNullOrWhiteSpace(effectiveAlias))
+        var conjuncts = ExtractConjuncts(tailExpr)
+            .Where(c => !IsTautology(c))
+            .ToList();
+        if (conjuncts.Count == 0) return;
+
+        BooleanExpression rebuilt = conjuncts[0];
+        for (int i = 1; i < conjuncts.Count; i++)
         {
-            tailExpr.Accept(new AliasInjectorVisitor(effectiveAlias));
+            rebuilt = new BooleanBinaryExpression
+            {
+                FirstExpression = i == 1 ? WrapIfOr(rebuilt) : rebuilt,
+                SecondExpression = WrapIfOr(conjuncts[i]),
+                BinaryExpressionType = BooleanBinaryExpressionType.And
+            };
         }
 
-        AppendAndCondition(queryNode, tailExpr, wrapNewConditionInParens: true);
+        if (!string.IsNullOrWhiteSpace(effectiveAlias))
+        {
+            rebuilt.Accept(new AliasInjectorVisitor(effectiveAlias));
+        }
+
+        AppendAndCondition(queryNode, rebuilt, wrapNewConditionInParens: true);
     }
+
+    private static BooleanExpression WrapIfOr(BooleanExpression expr) =>
+        expr is BooleanBinaryExpression bin && bin.BinaryExpressionType == BooleanBinaryExpressionType.Or
+            ? new BooleanParenthesisExpression { Expression = expr }
+            : expr;
 
     private static void AppendAndCondition(
         QuerySpecification queryNode,
@@ -353,6 +377,20 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         return expr;
     }
 
+    private static bool IsTautology(BooleanExpression expr)
+    {
+        expr = UnwrapOuterParentheses(expr);
+        if (expr is not BooleanComparisonExpression cmp ||
+            cmp.ComparisonType != BooleanComparisonType.Equals)
+        {
+            return false;
+        }
+
+        return cmp.FirstExpression is IntegerLiteral left &&
+               cmp.SecondExpression is IntegerLiteral right &&
+               string.Equals(left.Value, right.Value, StringComparison.Ordinal);
+    }
+
     private static IEnumerable<BooleanExpression> ExtractConjuncts(BooleanExpression expr)
     {
         expr = UnwrapOuterParentheses(expr);
@@ -364,6 +402,23 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
             foreach (var right in ExtractConjuncts(bin.SecondExpression))
                 yield return right;
         }
+        else if (!IsTautology(expr))
+        {
+            yield return expr;
+        }
+    }
+
+    private static IEnumerable<BooleanExpression> ExtractOrDisjuncts(BooleanExpression expr)
+    {
+        expr = UnwrapOuterParentheses(expr);
+
+        if (expr is BooleanBinaryExpression bin && bin.BinaryExpressionType == BooleanBinaryExpressionType.Or)
+        {
+            foreach (var left in ExtractOrDisjuncts(bin.FirstExpression))
+                yield return left;
+            foreach (var right in ExtractOrDisjuncts(bin.SecondExpression))
+                yield return right;
+        }
         else
         {
             yield return expr;
@@ -373,6 +428,15 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
     private static string NormalizeExpression(BooleanExpression expr)
     {
         expr = UnwrapOuterParentheses(expr);
+
+        if (expr is BooleanBinaryExpression bin && bin.BinaryExpressionType == BooleanBinaryExpressionType.Or)
+        {
+            var disjuncts = ExtractOrDisjuncts(expr)
+                .Select(NormalizeExpression)
+                .OrderBy(d => d, StringComparer.OrdinalIgnoreCase);
+            return string.Join(" or ", disjuncts);
+        }
+
         var gen = new Sql160ScriptGenerator();
         gen.GenerateScript(expr, out var script);
         return Regex.Replace(script, @"\s+", " ").Trim().ToLowerInvariant();

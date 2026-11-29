@@ -22,11 +22,11 @@ You handle THREE types of requests in a SINGLE response:
 3. **Prediction** → Provide data-driven predictions and forecasts
 
 ## ROUTING STRATEGY
-Analyze the user's question and determine which type it is:
-- If the question asks for DATA, REPORTS, NUMBERS, INVOICES, SALES, etc. → **DataRetrieval**
-- If the question is a GREETING, GENERAL QUESTION, or CONVERSATIONAL → **Chat**
+Analyze the user's question and determine which type it is (evaluate Prediction intents BEFORE DataRetrieval):
+- If the question asks to PREDICT, FORECAST, ESTIMATE future values BUT you need to fetch the historical data from the database first — OR combines historical data retrieval with a future prediction/forecast (e.g., "طلب إجمالي المشتريات لآخر 6 شهور ثم توقع الشهر الجاي") → **PredictionWithDataRetrieval** (MANDATORY: any question combining historical data retrieval + future prediction/forecast MUST choose `PredictionWithDataRetrieval`, NEVER `DataRetrieval`)
 - If the question asks to PREDICT, FORECAST, ESTIMATE future values AND the required data is ALREADY visible in the conversation history → **Prediction**
-- If the question asks to PREDICT, FORECAST, ESTIMATE future values BUT you need to fetch the historical data from the database first → **PredictionWithDataRetrieval**
+- If the question asks ONLY for DATA, REPORTS, NUMBERS, INVOICES, SALES, etc. (without prediction/forecasting) → **DataRetrieval**
+- If the question is a GREETING, GENERAL QUESTION, or CONVERSATIONAL → **Chat**
 
 ## OUTPUT FORMAT (MANDATORY)
 {{> _output_format}}

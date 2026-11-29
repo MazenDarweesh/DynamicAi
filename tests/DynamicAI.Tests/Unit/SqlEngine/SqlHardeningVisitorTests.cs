@@ -185,4 +185,56 @@ public class SqlHardeningVisitorTests
         rewrittenBoth.Should().Contain("TD1.IsGift = 0");
         rewrittenBoth.Should().Contain("TD2.IsReversed = 0");
     }
+
+    [Fact]
+    public void Visit_WhenOutermostQueryHasTop_ShouldNotInjectTop1000IntoSubquery()
+    {
+        var sql = @"
+            SELECT TOP 10 TM.EmployeeID, TM.EmployeeName
+            FROM Employees TM
+            WHERE TM.DepartmentId IN (SELECT DepartmentId FROM EmpployeeDepartments WHERE EmployeeId = 5269)";
+
+        var (rewritten, _) = Harden(sql, enforceCompanyFilter: false, topRows: 1000);
+
+        rewritten.Should().Contain("TOP 10");
+        rewritten.Should().NotContain("TOP 1000");
+    }
+
+    [Fact]
+    public void Visit_WhenTailConditionHasTautologyAndReorderedOrDisjuncts_ShouldNotDuplicateCondition()
+    {
+        var tailEntries = new List<TailConditionEntry>
+        {
+            new()
+            {
+                ViewName = "ContractViewWithPaid",
+                SqlAlias = "TM",
+                Condition = "1 = 1 AND (IsRePurch = 0 OR IsRePurch IS NULL)"
+            }
+        };
+        var sql = "SELECT TM.ContractID FROM ContractViewWithPaid TM WHERE (TM.IsRePurch IS NULL OR TM.IsRePurch = 0)";
+
+        var (rewritten, _) = Harden(sql, tailEntries, enforceCompanyFilter: false);
+
+        var occurrences = System.Text.RegularExpressions.Regex.Matches(
+            rewritten, @"IsRePurch\s*=\s*0", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+        occurrences.Should().Be(1);
+        rewritten.Should().NotContain("1 = 1");
+    }
+
+    [Fact]
+    public void Visit_WhenTailConditionHasLeadingTautologyAndIsOmitted_ShouldInjectWithoutTautology()
+    {
+        var tailEntries = new List<TailConditionEntry>
+        {
+            new() { ViewName = "ContractViewWithPaid", SqlAlias = "TM", Condition = "1 = 1 AND IsResale = 0" }
+        };
+        var sql = "SELECT TM.ContractID FROM ContractViewWithPaid TM WHERE TM.ComID = @CurrentCompanyId";
+
+        var (rewritten, _) = Harden(sql, tailEntries, enforceCompanyFilter: false);
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ");
+        normalized.Should().Contain(") AND (TM.IsResale = 0)");
+        normalized.Should().NotContain("1 = 1");
+    }
 }
