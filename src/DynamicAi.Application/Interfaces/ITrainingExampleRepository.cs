@@ -30,4 +30,10 @@ public interface ITrainingExampleRepository
 
     /// <summary>التحقق مما إذا كان قد تم التقاط هذا الاستعلام مسبقاً</summary>
     Task<bool> ExistsByQueryLogIdAsync(Guid queryLogId, CancellationToken cancellationToken = default);
+
+    /// <summary>جلب مثال تدريب مرتبط بـ QueryLog معين</summary>
+    Task<TrainingExample?> GetByQueryLogIdAsync(Guid queryLogId, CancellationToken cancellationToken = default);
+
+    /// <summary>تحديث مثال تدريب موجود</summary>
+    Task UpdateAsync(TrainingExample example, CancellationToken cancellationToken = default);
 }

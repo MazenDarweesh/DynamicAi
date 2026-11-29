@@ -80,4 +80,16 @@ public class TrainingExampleRepository : ITrainingExampleRepository
     {
         return await _context.TrainingExamples.AnyAsync(e => e.OriginalQueryLogId == queryLogId, cancellationToken);
     }
+
+    public async Task<TrainingExample?> GetByQueryLogIdAsync(Guid queryLogId, CancellationToken cancellationToken = default)
+    {
+        return await _context.TrainingExamples
+            .FirstOrDefaultAsync(e => e.OriginalQueryLogId == queryLogId, cancellationToken);
+    }
+
+    public async Task UpdateAsync(TrainingExample example, CancellationToken cancellationToken = default)
+    {
+        _context.TrainingExamples.Update(example);
+        await _context.SaveChangesAsync(cancellationToken);
+    }
 }

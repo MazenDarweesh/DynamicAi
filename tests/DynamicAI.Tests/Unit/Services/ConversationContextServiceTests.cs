@@ -319,5 +319,34 @@ namespace DynamicAI.Tests.Unit.Services
             sampledRows.GetArrayLength().Should().Be(3);
             sampledRows[0].EnumerateObject().Count().Should().Be(8);
         }
+
+        [Fact]
+        public async Task SaveTurnAsync_DirectedIntegrationChat_IsExcludedFromContextWhileClarificationIsRetained()
+        {
+            // Arrange
+            var sessionId = "directed-chat-and-clarification-session";
+            var rows = new List<dynamic>
+            {
+                new Dictionary<string, object> { ["Id"] = 1, ["Name"] = "Row1" }
+            };
+
+            await _sut.SaveTurnAsync(sessionId, "مرحبا", "DirectedIntegration_Chat", resultData: rows, pageId: 244);
+            await _sut.SaveTurnAsync(sessionId, "أي فرع تقصد؟", "Clarification", pageId: 244);
+            await _sut.SaveTurnAsync(sessionId, "إجمالي المبيعات", "SQL", sqlExecuted: "SELECT SUM(Total) FROM Sales", pageId: 244);
+
+            // Act
+            var context = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 244);
+
+            // Assert
+            context.Select(t => t.Intent).Should().Equal("Clarification", "SQL");
+            context.Select(t => t.Question).Should().Equal("أي فرع تقصد؟", "إجمالي المبيعات");
+            context.Should().NotContain(t => t.Intent == "DirectedIntegration_Chat");
+            context.First(t => t.Intent == "Clarification").IsRelevantForContext.Should().BeTrue();
+
+            var cachedHistory = _cache.Get<List<ConversationTurn>>($"context-{sessionId}");
+            var directedChatTurn = cachedHistory!.Single(t => t.Intent == "DirectedIntegration_Chat");
+            directedChatTurn.IsRelevantForContext.Should().BeFalse();
+            directedChatTurn.ResultSampleJson.Should().BeNull();
+        }
     }
 }

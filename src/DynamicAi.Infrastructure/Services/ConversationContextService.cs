@@ -57,7 +57,7 @@ public class ConversationContextService : IConversationContextService
             string? sampleJson = null;
 
             // ✅ Bounded Statistical Sample logic
-            if (resultData != null && intent != "Chat")
+            if (resultData != null && !IsChatOnlyIntent(intent))
             {
                 object? resultObj = (object?)resultData;
                 _logger.LogDebug("ContextService: Processing resultData of type {Type}", resultObj?.GetType()?.Name ?? "Null");
@@ -84,7 +84,7 @@ public class ConversationContextService : IConversationContextService
                 SqlExecuted = sqlExecuted,
                 ResultSampleJson = sampleJson,
                 PageId = pageId,
-                IsRelevantForContext = intent != "Chat",
+                IsRelevantForContext = !IsChatOnlyIntent(intent),
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -306,6 +306,10 @@ public class ConversationContextService : IConversationContextService
             _logger.LogWarning("[Context] ⚠️ Could not find any turn matching question \"{Question}\" to remove in session: {SessionId}", question, sessionId);
         }
     }
+
+    private static bool IsChatOnlyIntent(string? intent) =>
+        string.Equals(intent, "Chat", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(intent, "DirectedIntegration_Chat", StringComparison.OrdinalIgnoreCase);
 
     private MemoryCacheEntryOptions CreateCacheEntryOptions(string sessionId) =>
         new MemoryCacheEntryOptions

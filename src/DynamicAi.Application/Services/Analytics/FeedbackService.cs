@@ -52,7 +52,14 @@ public class FeedbackService : IFeedbackService
                 return false;
             }
 
-            if (!await _trainingRepo.ExistsByQueryLogIdAsync(queryLogId, cancellationToken))
+            var existing = await _trainingRepo.GetByQueryLogIdAsync(queryLogId, cancellationToken);
+            if (existing != null)
+            {
+                existing.FeedbackSource = "UserLike";
+                existing.TenantId ??= tenantId ?? queryLog.CompanyId;
+                await _trainingRepo.UpdateAsync(existing, cancellationToken);
+            }
+            else if (!await _trainingRepo.ExistsByQueryLogIdAsync(queryLogId, cancellationToken))
             {
                 var example = new TrainingExample
                 {
@@ -93,21 +100,38 @@ public class FeedbackService : IFeedbackService
                 return false;
             }
 
-            var example = new TrainingExample
+            var existing = await _trainingRepo.GetByQueryLogIdAsync(queryLogId, cancellationToken);
+            if (existing != null)
             {
-                NaturalQuery = queryLog.RawQuestion,
-                GeneratedSql = wrongSql ?? queryLog.GeneratedSql ?? string.Empty,
-                SchemaContext = queryLog.SchemaContext,
-                ErrorMessage = queryLog.ErrorMessage,
-                CorrectionNotes = userComment ?? "User disliked - needs manual SQL correction",
-                FeedbackSource = "UserDislike",
-                OriginalQueryLogId = queryLogId,
-                PageId = queryLog.PageId,
-                TenantId = tenantId ?? queryLog.CompanyId,
-                IsVerified = false
-            };
+                existing.FeedbackSource = "UserDislike";
+                existing.CorrectionNotes = userComment ?? "User disliked - needs manual SQL correction";
+                if (!string.IsNullOrWhiteSpace(wrongSql))
+                {
+                    existing.GeneratedSql = wrongSql;
+                }
+                existing.IsVerified = false;
 
-            await _trainingRepo.AddAsync(example, cancellationToken);
+                await _trainingRepo.UpdateAsync(existing, cancellationToken);
+            }
+            else
+            {
+                var example = new TrainingExample
+                {
+                    NaturalQuery = queryLog.RawQuestion,
+                    GeneratedSql = wrongSql ?? queryLog.GeneratedSql ?? string.Empty,
+                    SchemaContext = queryLog.SchemaContext,
+                    ErrorMessage = queryLog.ErrorMessage,
+                    CorrectionNotes = userComment ?? "User disliked - needs manual SQL correction",
+                    FeedbackSource = "UserDislike",
+                    OriginalQueryLogId = queryLogId,
+                    PageId = queryLog.PageId,
+                    TenantId = tenantId ?? queryLog.CompanyId,
+                    IsVerified = false
+                };
+
+                await _trainingRepo.AddAsync(example, cancellationToken);
+            }
+
             await _queryLogRepo.UpdateFeedbackStatusAsync(queryLogId, "Dislike", cancellationToken);
             return true;
         }
