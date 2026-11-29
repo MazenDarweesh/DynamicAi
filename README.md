@@ -69,7 +69,8 @@ ERP Client / Angular 21 POC UI (frontend/DynamicAi.UI)
 - **Deterministic Read-Only Guard, Context Hygiene & Prediction Isolation:** `ReadOnlyIntentGuard` rejects explicit Arabic/English write/DML/DDL imperatives in `<1ms` at `$0` LLM cost (without blocking read queries about deleted/modified records), `ConversationHistoryFormatter` retains page-isolated clarifications while excluding sanitizer exhaustion failures, `PredictionService` computes linear regression on full retrieved data bounded by `PageId`, and `ConversationContextService` / `DbSchemaProvider` evict expired lock/semaphore entries via post-eviction callbacks.
 - **LLM Resilience, Prefix Caching & Schema-Linking Efficiency:** `GoogleGenAiClient` pairs `Gemini:FallbackModels` with per-model cooldowns (`Gemini:ModelCooldownSeconds = 180`, `Gemini:QuotaCooldownSeconds = 1800`), places lean `{user_term, mapped_to_column}` `schema_linking` before `content` in `ResponseSchema` for true Chain-of-Thought ordering, positions `conversation_history` last in `unified_master` for prefix cache stability, and offloads `LlmUsageTracker` DB writes off the critical path.
 - **Strict API Key Authentication & RBAC:** `ApiKeyAuthenticationHandler` (`Auth:Mode = Strict` by default) enforces `X-Api-Key` / `Authorization: Bearer` with `Integration` role for `POST /AIQuery/integration/directed-page-ask` and user feedback (`POST /api/feedback/like/{queryLogId}`, `POST /api/feedback/dislike`), while `/api/feedback/training/*`, `/api/feedback/synonyms/*`, and management/cost/cache dashboards require `AdminOnly`. `GET /AIQuery/ping` stays anonymous without warning noise.
-- **Zero-Vector Exact Query Cache:** `ExactQueryCacheService` uses a bounded `IMemoryCache` (`MaxEntries = 10000`, `TTLDays = 7`) with Arabic diacritic/letter/numeral normalization and strict `TenantId` + `CompanyId` + `PageId` scoping (`<5ms` hits, `$0` embedding cost).
+- **Zero-Vector Exact Query Cache & Follow-Up Awareness:** `ExactQueryCacheService` uses a bounded `IMemoryCache` (`MaxEntries = 10000`, `TTLDays = 7`) with Arabic diacritic/letter/numeral normalization and strict `TenantId` + `CompanyId` + `PageId` scoping (`<5ms` hits, `$0` embedding cost). `FollowUpQuestionDetector` lets standalone questions hit/populate the cache even inside active multi-turn sessions while bypassing cache for context-dependent follow-ups, and cache hits still record conversation turns and preserve raw intents (including `PredictionWithDataRetrieval`).
+- **AST-Level SQL Hardening & 2-Pass Prediction Contract:** `SqlHardeningVisitor` restricts `TOP` injection strictly to the outermost query (preventing `TOP 1000` inside subqueries) and deduplicates `1 = 1`/commutative `OR` `TailCondition` filters; `PredictionWithDataRetrieval` returns both `predictionMessage` (and `queryInsights.reasoning`) on `QueryExecutionResult` while accumulating Pass-2 token/USD costs into `QueryLogs`.
 - **Optional Deterministic Query IR Compiler:** Feature-flagged (`Features:UseQueryIrCompiler`, `Features:QueryIrShadowMode`) `QueryIrCompiler` compiles structured `QueryIrPlan` JSON into parameterized T-SQL (`@p0`, `@p1`, ...) with automatic `TM`/`TD` and dropdown `T1`/`T2` joins and automatic fallback to `unified_master` raw SQL for advanced queries.
 - **LLM Financial Governance:** Real token extraction (`InputTokens`, `OutputTokens`, `CachedTokens`) from `Google.GenAI` `UsageMetadata`, USD cost tracking (`$0.30` / `$2.50` / `$0.03` per 1M tokens for `gemini-3.5-flash-lite`), and `LlmBudgetLimitMiddleware` enforcing `DailyBudgetUsd = 2.00` (with 60s cached budget checks).
 - **Observability & Redaction:** OpenTelemetry traces/metrics exported via OTLP to `.NET Aspire Dashboard` (`docker compose --profile observability`), Serilog `CompactJsonFormatter`, and automatic secret redaction in logs.
@@ -92,7 +93,7 @@ DynamicAi/
 │   │                                    # SandboxedSqlExecutor, TenantConnectionResolver, EF Core
 │   └── DynamicAi.Api/                   # Controllers, Middleware, Auth, Serilog/OTel setup
 ├── tests/
-│   └── DynamicAI.Tests/                 # 451 automated tests (Unit, Security Red-Team,
+│   └── DynamicAI.Tests/                 # 483 automated tests (Unit, Security Red-Team,
 │                                        # Integration, Golden Evaluation & Shadow Mode)
 ├── frontend/
 │   └── DynamicAi.UI/                    # Angular 21 POC Tester & Admin Console
@@ -158,7 +159,7 @@ docker compose --profile observability up -d
 ```powershell
 $env:DOTNET_ROLL_FORWARD = "Major"
 
-# Main test suite (451 tests: Unit, Security Red-Team, Integration, Evaluation)
+# Main test suite (483 tests: Unit, Security Red-Team, Integration, Evaluation)
 dotnet test DynamicAi.sln
 
 # Isolated legacy schema tools smoke tests (10 tests)

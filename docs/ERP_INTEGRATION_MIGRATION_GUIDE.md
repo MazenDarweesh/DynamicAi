@@ -233,6 +233,7 @@ GO
   "outputTokens": 95,
   "cachedTokens": 0,
   "llmCostUsd": 0.00042,
+  "predictionMessage": null,
   "queryInsights": {
     "retrievedContext": ["dbo.Invoices"],
     "reasoning": "تم اختيار جدول الفواتير وترتيب النتائج تنازلياً حسب تاريخ الفاتورة.",
@@ -240,6 +241,8 @@ GO
   }
 }
 ```
+
+> **ملاحظة لتكامل التنبؤ (`PredictionWithDataRetrieval`):** عند اختيار مسار التنبؤ المصحوب ببيانات تاريخية، يحتوي `data` على جدول البيانات التاريخية النظيف كما هو، بينما يرجع نص التوقع والتحليل الرياضي في الحقل **`predictionMessage`** (وكذلك داخل `queryInsights.reasoning`) حتى تعرضه واجهة الـ ERP فوق الجدول مباشرة دون خلطه مع صفوف الجدول.
 
 ### 2) استجابة طلب التوضيح (`Clarification Required` — `200 OK` بصيغة RFC-7807 `ProblemDetails`)
 
