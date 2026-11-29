@@ -238,12 +238,13 @@ public class DirectedPagePipelineTests : IDisposable
     [Fact]
     public async Task ActiveConversationHistory_ShouldBypassCacheAndInvokeLlm()
     {
+        const string followUpQuestion = "هات منهم آخر 5 بس";
         const string cachedSql = "SELECT COUNT(*) AS ContractCount FROM ContractViewWithPaid TM";
-        const string followUpSql = "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM";
+        const string followUpSql = "SELECT TOP 5 TM.ContractID FROM ContractViewWithPaid TM";
 
         await _exactCache.StoreCachedSqlAsync(
             Guid.NewGuid(),
-            "كم عدد العقود؟",
+            followUpQuestion,
             cachedSql,
             pageId: 244,
             tenantId: "default",
@@ -272,7 +273,7 @@ public class DirectedPagePipelineTests : IDisposable
                 ModelUsed: "gemini-3.5-flash-lite")));
 
         var result = await _orchestrator.HandleDirectedPageQueryAsync(
-            CreateRequest("كم عدد العقود؟", sessionId: "sess-active"));
+            CreateRequest(followUpQuestion, sessionId: "sess-active"));
 
         result.IsSuccess.Should().BeTrue();
         result.IsCached.Should().BeFalse();
@@ -280,6 +281,45 @@ public class DirectedPagePipelineTests : IDisposable
 
         A.CallTo(() => _llmClient.GenerateAsync(A<LlmRequest>._, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task ActiveConversationHistory_StandaloneQuestion_ShouldHitExactCacheWithoutInvokingLlm()
+    {
+        const string standaloneQuestion = "كم عدد العقود؟";
+        const string cachedSql = "SELECT COUNT(*) AS ContractCount FROM ContractViewWithPaid TM";
+
+        await _exactCache.StoreCachedSqlAsync(
+            Guid.NewGuid(),
+            standaloneQuestion,
+            cachedSql,
+            pageId: 244,
+            tenantId: "default",
+            companyId: 5);
+
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess-active-standalone", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = "sess-active-standalone",
+                    Question = "هات عقود العميل أحمد",
+                    Intent = "DirectedIntegration_DataRetrieval",
+                    SqlExecuted = "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM",
+                    PageId = 244
+                }
+            }));
+
+        var result = await _orchestrator.HandleDirectedPageQueryAsync(
+            CreateRequest(standaloneQuestion, sessionId: "sess-active-standalone"));
+
+        result.IsSuccess.Should().BeTrue();
+        result.IsCached.Should().BeTrue();
+        result.RewrittenSql.Should().Be(cachedSql);
+
+        A.CallTo(() => _llmClient.GenerateAsync(A<LlmRequest>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
     }
 
     [Fact]
