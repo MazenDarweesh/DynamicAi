@@ -4,6 +4,7 @@ using DynamicAi.Application.Interfaces;
 using DynamicAi.Application.Models;
 using DynamicAi.Application.Models.DirectIntegration;
 using DynamicAi.Application.Observability;
+using DynamicAi.Application.Services.Handlers;
 using DynamicAi.Domain.Entities;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -64,9 +65,10 @@ public class QueryOrchestrator : IQueryOrchestrator
 
         var recentTurns = await _contextService.GetRecentContextAsync(sessionId, 3, request.PageId, ct);
         bool hasActiveHistory = recentTurns.Count > 0;
+        bool isFollowUp = hasActiveHistory && FollowUpQuestionDetector.IsLikelyFollowUp(request.Question);
 
         CachedQueryResult? cachedResult = null;
-        if (_queryCacheEnabled && !hasActiveHistory)
+        if (_queryCacheEnabled && !isFollowUp)
         {
             using var cacheActivity = DynamicAiTelemetry.ActivitySource.StartActivity("cache.lookup");
             cacheActivity?.SetTag("cache.mode", "exact_memory");
@@ -90,9 +92,9 @@ public class QueryOrchestrator : IQueryOrchestrator
                 _logger.LogInformation("[Orchestrator] Directed Cache HIT. CacheId: {CacheId}", cachedResult.CacheId);
             }
         }
-        else if (_queryCacheEnabled && hasActiveHistory)
+        else if (_queryCacheEnabled && isFollowUp)
         {
-            _logger.LogDebug("[Orchestrator] Exact cache lookup skipped due to active conversation history ({TurnCount} turns).", recentTurns.Count);
+            _logger.LogDebug("[Orchestrator] Exact cache lookup skipped for follow-up question with active history ({TurnCount} turns).", recentTurns.Count);
         }
 
         var context = new IntentHandlerContext
@@ -127,18 +129,18 @@ public class QueryOrchestrator : IQueryOrchestrator
 
             if (!result.IsSuccess)
             {
-                await HandleFailureResultAsync(result, sessionId, "DirectedIntegration", queryLogId, ct);
+                await HandleFailureResultAsync(result, request.Question, sessionId, queryLogId, ct);
             }
 
             var totalDurationMs = (int)Stopwatch.GetElapsedTime(startTimestamp).TotalMilliseconds;
 
             if (result.IsSuccess && !result.IsCached)
             {
-                PersistSuccessInBackground(request, result, hasActiveHistory, sessionId, queryLogId, totalDurationMs);
+                PersistSuccessInBackground(request, result, isFollowUp, sessionId, queryLogId, totalDurationMs);
             }
             else if (result.IsSuccess && result.IsCached)
             {
-                PersistCacheHitInBackground(request, result, queryLogId, totalDurationMs);
+                PersistCacheHitInBackground(request, result, sessionId, queryLogId, totalDurationMs);
             }
             else
             {
@@ -216,16 +218,7 @@ public class QueryOrchestrator : IQueryOrchestrator
         Guid queryLogId,
         CancellationToken ct)
     {
-        await _contextService.SaveTurnAsync(
-            sessionId,
-            request.Question,
-            "DataRetrieval",
-            result.RewrittenSql,
-            result.Data,
-            result.PageId,
-            ct);
-
-        var predictionText = await _predictionService.GeneratePredictionAsync(
+        var prediction = await _predictionService.GeneratePredictionWithUsageAsync(
             request.Question,
             sessionId,
             request.TenantId,
@@ -235,17 +228,28 @@ public class QueryOrchestrator : IQueryOrchestrator
             pageId: request.PageId,
             currentData: result.Data);
 
-        if (!string.IsNullOrEmpty(predictionText))
+        if (prediction == null)
         {
+            return;
+        }
+
+        result.InputTokens += prediction.InputTokens;
+        result.OutputTokens += prediction.OutputTokens;
+        result.CachedTokens += prediction.CachedTokens;
+        result.LlmCostUsd += prediction.CostUsd;
+
+        if (!string.IsNullOrEmpty(prediction.Text))
+        {
+            result.PredictionMessage = prediction.Text;
             result.QueryInsights ??= new QueryInsightData { RetrievedContext = new List<string>() };
-            result.QueryInsights.Reasoning = predictionText;
+            result.QueryInsights.Reasoning = prediction.Text;
         }
     }
 
     private async Task HandleFailureResultAsync(
         QueryExecutionResult result,
+        string requestQuestion,
         string sessionId,
-        string fallbackIntent,
         Guid queryLogId,
         CancellationToken ct)
     {
@@ -254,7 +258,6 @@ public class QueryOrchestrator : IQueryOrchestrator
         if (result.ErrorMessage?.StartsWith("CLARIFICATION_REQUIRED:") == true)
         {
             var clarification = result.ErrorMessage.Replace("CLARIFICATION_REQUIRED:", "").Trim();
-            var intent = !string.IsNullOrEmpty(result.Intent) && result.Intent != "Unknown" ? result.Intent : fallbackIntent;
 
             var isSanitizerExhaustion = result.SelfHealingUsed ||
                 clarification.Contains("أعمدة أو جداول غير موجودة", StringComparison.Ordinal);
@@ -263,8 +266,8 @@ public class QueryOrchestrator : IQueryOrchestrator
             {
                 await _contextService.SaveTurnAsync(
                     sessionId,
-                    clarification,
-                    intent,
+                    $"سؤال المستخدم: {requestQuestion} | سؤال التوضيح: {clarification}",
+                    "Clarification",
                     result.RewrittenSql,
                     null,
                     result.PageId,
@@ -278,12 +281,13 @@ public class QueryOrchestrator : IQueryOrchestrator
     private void PersistSuccessInBackground(
         DirectedPageAskRequest request,
         QueryExecutionResult result,
-        bool hasActiveHistory,
+        bool isFollowUp,
         string sessionId,
         Guid queryLogId,
         int latencyMs)
     {
-        var finalHandlerType = "DirectedIntegration_" + (result.Intent ?? "DataRetrieval");
+        var rawIntent = result.Intent ?? nameof(IntentType.DataRetrieval);
+        var finalHandlerType = "DirectedIntegration_" + rawIntent;
 
         RunBackgroundPersistence(queryLogId, "success", "Background persistence", async services =>
         {
@@ -314,7 +318,7 @@ public class QueryOrchestrator : IQueryOrchestrator
 
             await feedbackService.AutoCaptureExampleAsync(queryLogId, request.ComID);
 
-            if (_queryCacheEnabled && !hasActiveHistory && !string.IsNullOrWhiteSpace(result.RewrittenSql))
+            if (_queryCacheEnabled && !isFollowUp && !string.IsNullOrWhiteSpace(result.RewrittenSql))
             {
                 await queryCacheService.StoreCachedSqlAsync(
                     queryLogId,
@@ -323,7 +327,7 @@ public class QueryOrchestrator : IQueryOrchestrator
                     request.PageId,
                     request.TenantId,
                     request.ComID ?? 0,
-                    finalHandlerType);
+                    rawIntent);
             }
 
             await contextService.SaveTurnAsync(
@@ -339,26 +343,41 @@ public class QueryOrchestrator : IQueryOrchestrator
     private void PersistCacheHitInBackground(
         DirectedPageAskRequest request,
         QueryExecutionResult result,
+        string sessionId,
         Guid queryLogId,
         int latencyMs)
     {
-        PersistQueryLogInBackground(queryLogId, "cache_hit", "Background Cache-HIT logging", new QueryLog
+        RunBackgroundPersistence(queryLogId, "cache_hit", "Background Cache-HIT logging", async services =>
         {
-            Id = queryLogId,
-            RawQuestion = request.Question,
-            GeneratedSql = result.RewrittenSql,
-            WasSuccessful = true,
-            SchemaContext = "Served from Directed Cache",
-            TenantId = request.TenantId,
-            CompanyId = request.ComID,
-            PageId = request.PageId,
-            CreatedAt = DateTime.UtcNow,
-            LatencyMs = latencyMs,
-            HandlerType = "DirectedCacheHit",
-            InputTokens = 0,
-            OutputTokens = 0,
-            GeminiCost = result.LlmCostUsd,
-            ConfidenceScore = 1.0f
+            var queryLogRepo = services.GetRequiredService<IQueryLogRepository>();
+            var contextService = services.GetRequiredService<IConversationContextService>();
+
+            await queryLogRepo.AddAsync(new QueryLog
+            {
+                Id = queryLogId,
+                RawQuestion = request.Question,
+                GeneratedSql = result.RewrittenSql,
+                WasSuccessful = true,
+                SchemaContext = "Served from Directed Cache",
+                TenantId = request.TenantId,
+                CompanyId = request.ComID,
+                PageId = request.PageId,
+                CreatedAt = DateTime.UtcNow,
+                LatencyMs = latencyMs,
+                HandlerType = "DirectedCacheHit",
+                InputTokens = result.InputTokens,
+                OutputTokens = result.OutputTokens,
+                GeminiCost = result.LlmCostUsd,
+                ConfidenceScore = 1.0f
+            });
+
+            await contextService.SaveTurnAsync(
+                sessionId,
+                request.Question,
+                result.Intent ?? nameof(IntentType.DataRetrieval),
+                result.RewrittenSql,
+                result.Data,
+                request.PageId);
         });
     }
 

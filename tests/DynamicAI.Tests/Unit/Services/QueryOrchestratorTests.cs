@@ -181,6 +181,7 @@ public class QueryOrchestratorTests
     {
         var sut = CreateSut(queryCacheEnabled: true);
         var request = CreateSampleRequest(244);
+        request.Question = "هات منهم اللي فوق 50000";
         var saveTurnDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
@@ -233,16 +234,179 @@ public class QueryOrchestratorTests
     }
 
     [Fact]
+    public async Task HandleDirectedPageQueryAsync_ShouldAllowCacheLookupAndStore_WhenQuestionIsStandaloneDespiteActiveHistory()
+    {
+        var sut = CreateSut(queryCacheEnabled: true);
+        var request = CreateSampleRequest(244);
+        request.Question = "اعرض آخر 10 فواتير مشتريات";
+
+        var storeDone = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = "sess_1",
+                    Question = "فواتير العميل أحمد",
+                    Intent = "DirectedIntegration_DataRetrieval",
+                    SqlExecuted = "SELECT TOP 1000 TM.ContractID FROM ContractViewWithPaid TM",
+                    PageId = 244
+                }
+            }));
+
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(request.Question, "default", 5, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult<CachedQueryResult?>(null));
+
+        A.CallTo(() => _unifiedHandler.HandleAsync(request.Question, A<IntentHandlerContext>._, A<CancellationToken>._))
+            .Returns(Task.FromResult(new QueryExecutionResult
+            {
+                Data = new List<dynamic> { new { ContractID = 1 } },
+                RewrittenSql = "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM",
+                Intent = "DataRetrieval",
+                PageId = 244
+            }));
+
+        A.CallTo(() => _queryCacheService.StoreCachedSqlAsync(
+                A<Guid>._, request.Question, A<string>._, 244, "default", 5, A<string>._, A<CancellationToken>._))
+            .Invokes(call => storeDone.TrySetResult(call.GetArgument<string>(6)!))
+            .Returns(Task.FromResult("cache-new"));
+
+        await sut.HandleDirectedPageQueryAsync(request);
+
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(request.Question, "default", 5, 244, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+
+        var completed = await Task.WhenAny(storeDone.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(storeDone.Task);
+        (await storeDone.Task).Should().Be("DataRetrieval");
+    }
+
+    [Fact]
+    public async Task HandleDirectedPageQueryAsync_ShouldHitCache_WhenQuestionIsStandaloneDespiteActiveHistory_AndSaveTurnOnCacheHit()
+    {
+        var sut = CreateSut(queryCacheEnabled: true);
+        var request = CreateSampleRequest(244);
+        request.Question = "اعرض آخر 10 فواتير مشتريات";
+
+        var saveTurnTcs = new TaskCompletionSource<(string SessionId, string Question, string Intent, string? Sql)>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
+
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = "sess_1",
+                    Question = "فواتير العميل أحمد",
+                    Intent = "DirectedIntegration_DataRetrieval",
+                    SqlExecuted = "SELECT TOP 1000 TM.ContractID FROM ContractViewWithPaid TM",
+                    PageId = 244
+                }
+            }));
+
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(request.Question, "default", 5, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult<CachedQueryResult?>(new CachedQueryResult
+            {
+                CacheId = "cache-hit-standalone",
+                Sql = "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM",
+                OriginalQuestion = request.Question,
+                PageId = 244,
+                Score = 1.0f,
+                Intent = "DataRetrieval"
+            }));
+
+        var rows = new List<dynamic> { new { ContractID = 10 } };
+        A.CallTo(() => _unifiedHandler.HandleAsync(request.Question, A<IntentHandlerContext>._, A<CancellationToken>._))
+            .Returns(Task.FromResult(new QueryExecutionResult
+            {
+                IsCached = true,
+                CacheId = "cache-hit-standalone",
+                RewrittenSql = "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM",
+                Data = rows,
+                Intent = "DataRetrieval",
+                PageId = 244
+            }));
+
+        A.CallTo(() => _contextService.SaveTurnAsync(
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+            .Invokes(call => saveTurnTcs.TrySetResult((
+                call.GetArgument<string>(0)!,
+                call.GetArgument<string>(1)!,
+                call.GetArgument<string>(2)!,
+                call.GetArgument<string?>(3))))
+            .Returns(Task.CompletedTask);
+
+        var result = await sut.HandleDirectedPageQueryAsync(request);
+
+        result.IsCached.Should().BeTrue();
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(request.Question, "default", 5, 244, A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
+
+        var completed = await Task.WhenAny(saveTurnTcs.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(saveTurnTcs.Task);
+
+        var savedTurn = await saveTurnTcs.Task;
+        savedTurn.SessionId.Should().Be("sess_1");
+        savedTurn.Question.Should().Be(request.Question);
+        savedTurn.Intent.Should().Be("DataRetrieval");
+        savedTurn.Sql.Should().Be("SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM");
+    }
+
+    [Fact]
+    public async Task HandleDirectedPageQueryAsync_ShouldStoreRawIntentInCache_NotDirectedIntegrationPrefix()
+    {
+        var sut = CreateSut(queryCacheEnabled: true);
+        var request = CreateSampleRequest(244);
+        var storedIntentTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(request.Question, "default", 5, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult<CachedQueryResult?>(null));
+
+        A.CallTo(() => _unifiedHandler.HandleAsync(request.Question, A<IntentHandlerContext>._, A<CancellationToken>._))
+            .Returns(Task.FromResult(new QueryExecutionResult
+            {
+                Data = new List<dynamic> { new { TotalOrder = 100 } },
+                RewrittenSql = "SELECT TOP 100 TotalOrder FROM ContractViewWithPaid",
+                Intent = "PredictionWithDataRetrieval",
+                PageId = 244
+            }));
+
+        A.CallTo(() => _predictionService.GeneratePredictionWithUsageAsync(
+                request.Question, "sess_1", "default", 5, A<Guid?>._, A<CancellationToken>._, 244, A<IEnumerable<dynamic>?>._))
+            .Returns(Task.FromResult(new PredictionGenerationResult("توقع", 10, 5, 0, 0.0001m)));
+
+        A.CallTo(() => _queryCacheService.StoreCachedSqlAsync(
+                A<Guid>._, A<string>._, A<string>._, 244, "default", 5, A<string>._, A<CancellationToken>._))
+            .Invokes(call => storedIntentTcs.TrySetResult(call.GetArgument<string>(6)!))
+            .Returns(Task.FromResult("cache-pred"));
+
+        await sut.HandleDirectedPageQueryAsync(request);
+
+        var completed = await Task.WhenAny(storedIntentTcs.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(storedIntentTcs.Task);
+        (await storedIntentTcs.Task).Should().Be("PredictionWithDataRetrieval");
+    }
+
+    [Fact]
     public async Task HandleDirectedPageQueryAsync_ShouldRunPredictionPass_WhenIntentIsPredictionWithDataRetrieval()
     {
         var sut = CreateSut();
         var request = CreateSampleRequest(244);
+        var saveTurnDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         var handlerResult = new QueryExecutionResult
         {
             Intent = "PredictionWithDataRetrieval",
             RewrittenSql = "SELECT TOP 100 TotalOrder FROM ContractViewWithPaid",
             Data = new List<dynamic> { new { TotalOrder = 500 } },
-            PageId = 244
+            PageId = 244,
+            InputTokens = 100,
+            OutputTokens = 40,
+            CachedTokens = 10,
+            LlmCostUsd = 0.0010m
         };
 
         A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(A<string>._, A<string>._, A<int>._, A<int?>._, A<CancellationToken>._))
@@ -251,7 +415,7 @@ public class QueryOrchestratorTests
         A.CallTo(() => _unifiedHandler.HandleAsync(request.Question, A<IntentHandlerContext>._, A<CancellationToken>._))
             .Returns(Task.FromResult(handlerResult));
 
-        A.CallTo(() => _predictionService.GeneratePredictionAsync(
+        A.CallTo(() => _predictionService.GeneratePredictionWithUsageAsync(
                 request.Question,
                 "sess_1",
                 "default",
@@ -260,14 +424,38 @@ public class QueryOrchestratorTests
                 A<CancellationToken>._,
                 244,
                 handlerResult.Data))
-            .Returns(Task.FromResult<string?>("التوقع للشهر القادم هو زيادة بنسبة 10%"));
+            .Returns(Task.FromResult(new PredictionGenerationResult(
+                "التوقع للشهر القادم هو زيادة بنسبة 10%",
+                InputTokens: 50,
+                OutputTokens: 20,
+                CachedTokens: 5,
+                CostUsd: 0.0005m)));
+
+        A.CallTo(() => _contextService.SaveTurnAsync(
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+            .Invokes(() => saveTurnDone.TrySetResult(true))
+            .Returns(Task.CompletedTask);
 
         var result = await sut.HandleDirectedPageQueryAsync(request);
 
+        result.PredictionMessage.Should().Be("التوقع للشهر القادم هو زيادة بنسبة 10%");
         result.QueryInsights.Should().NotBeNull();
         result.QueryInsights!.Reasoning.Should().Be("التوقع للشهر القادم هو زيادة بنسبة 10%");
-        A.CallTo(() => _predictionService.GeneratePredictionAsync(
+        result.InputTokens.Should().Be(150);
+        result.OutputTokens.Should().Be(60);
+        result.CachedTokens.Should().Be(15);
+        result.LlmCostUsd.Should().Be(0.0015m);
+
+        A.CallTo(() => _predictionService.GeneratePredictionWithUsageAsync(
                 request.Question, "sess_1", "default", 5, A<Guid?>._, A<CancellationToken>._, 244, handlerResult.Data))
+            .MustHaveHappenedOnceExactly();
+
+        var completed = await Task.WhenAny(saveTurnDone.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(saveTurnDone.Task);
+        await Task.Delay(50);
+
+        A.CallTo(() => _contextService.SaveTurnAsync(
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -284,6 +472,7 @@ public class QueryOrchestratorTests
             .Returns(Task.FromResult(new QueryExecutionResult
             {
                 ErrorMessage = "CLARIFICATION_REQUIRED: هل تقصد مبيعات العام الحالي؟",
+                Intent = "DataRetrieval",
                 ConfidenceScore = 0.4f,
                 PageId = 244
             }));
@@ -292,6 +481,16 @@ public class QueryOrchestratorTests
 
         await act.Should().ThrowAsync<InteractionRequiredException>()
             .WithMessage("*هل تقصد مبيعات العام الحالي؟*");
+
+        A.CallTo(() => _contextService.SaveTurnAsync(
+                "sess_1",
+                $"سؤال المستخدم: {request.Question} | سؤال التوضيح: هل تقصد مبيعات العام الحالي؟",
+                "Clarification",
+                A<string?>._,
+                null,
+                244,
+                A<CancellationToken>._))
+            .MustHaveHappenedOnceExactly();
     }
 
     [Fact]

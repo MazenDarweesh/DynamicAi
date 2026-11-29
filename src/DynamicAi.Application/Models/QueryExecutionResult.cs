@@ -92,6 +92,11 @@ public class QueryExecutionResult
     /// Total LLM/embedding cost in USD for this query execution.
     /// </summary>
     public decimal LlmCostUsd { get; set; }
+
+    /// <summary>
+    /// Generated prediction message text for prediction-with-data responses.
+    /// </summary>
+    public string? PredictionMessage { get; set; }
 }
 
 /// <summary>

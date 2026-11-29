@@ -43,6 +43,29 @@ public class PredictionService : IPredictionService
         int? pageId = null,
         IEnumerable<dynamic>? currentData = null)
     {
+        var result = await GeneratePredictionWithUsageAsync(
+            userQuestion,
+            sessionId,
+            tenantId,
+            companyId,
+            queryLogId,
+            cancellationToken,
+            pageId,
+            currentData);
+
+        return result.Text;
+    }
+
+    public async Task<PredictionGenerationResult> GeneratePredictionWithUsageAsync(
+        string userQuestion,
+        string sessionId,
+        string? tenantId = null,
+        int? companyId = null,
+        Guid? queryLogId = null,
+        CancellationToken cancellationToken = default,
+        int? pageId = null,
+        IEnumerable<dynamic>? currentData = null)
+    {
         var startTime = DateTime.UtcNow;
         var isArabic = DetectArabic(userQuestion);
         var effectiveSessionId = string.IsNullOrWhiteSpace(sessionId) ? "default-session" : sessionId;
@@ -72,7 +95,7 @@ public class PredictionService : IPredictionService
                 ? response.Text
                 : GetFallbackMessage(isArabic, "no_response");
 
-            await _usageTracker.TrackLlmCallAsync(
+            var costUsd = await _usageTracker.TrackLlmCallAsync(
                 LlmOperationType.Prediction,
                 requestId: queryLogId?.ToString() ?? Guid.NewGuid().ToString(),
                 inputTokens: response.InputTokens,
@@ -87,12 +110,17 @@ public class PredictionService : IPredictionService
                 "[PredictionService] Prediction generated in {Duration:F0}ms (Input={Input}, Output={Output}, Cached={Cached}, Model={Model})",
                 duration, response.InputTokens, response.OutputTokens, response.CachedTokens, response.ModelUsed);
 
-            return responseText;
+            return new PredictionGenerationResult(
+                responseText,
+                response.InputTokens,
+                response.OutputTokens,
+                response.CachedTokens,
+                costUsd);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "[PredictionService] Gemini prediction call failed");
-            return null;
+            return new PredictionGenerationResult(null, 0, 0, 0, 0m);
         }
     }
 

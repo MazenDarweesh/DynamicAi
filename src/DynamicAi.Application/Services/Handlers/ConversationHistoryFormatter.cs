@@ -23,7 +23,9 @@ public static class ConversationHistoryFormatter
         var relevantTurns = conversationHistory
             .Where(t => (t.PageId ?? 0) == currentPageId
                 && (!string.IsNullOrEmpty(t.SqlExecuted)
-                    || (t.IsRelevantForContext && !string.IsNullOrWhiteSpace(t.Question))))
+                    || (t.IsRelevantForContext
+                        && !string.IsNullOrWhiteSpace(t.Question)
+                        && t.Intent?.Contains("Clarification", StringComparison.OrdinalIgnoreCase) == true)))
             .OrderByDescending(t => t.CreatedAt)
             .Take(5)
             .ToList();
@@ -45,7 +47,7 @@ public static class ConversationHistoryFormatter
                 historyBuilder.AppendLine($"[Turn {i + 1}] Q: \"{turn.Question}\"");
                 historyBuilder.AppendLine($"         SQL: {CompressSqlForHistory(turn.SqlExecuted)}");
             }
-            else
+            else if (turn.Intent?.Contains("Clarification", StringComparison.OrdinalIgnoreCase) == true)
             {
                 historyBuilder.AppendLine($"[Turn {i + 1}] Clarification Asked: \"{turn.Question}\"");
             }
@@ -58,7 +60,7 @@ public static class ConversationHistoryFormatter
     {
         if (string.IsNullOrWhiteSpace(sql)) return sql;
 
-        var result = Regex.Replace(sql, @"\bSELECT\s+TOP\s+\d+\s+", "SELECT ", RegexOptions.IgnoreCase);
+        var result = Regex.Replace(sql, @"\bSELECT\s+TOP\s+1000\s+", "SELECT ", RegexOptions.IgnoreCase);
         result = Regex.Replace(result, @"\s+", " ").Trim();
         result = Regex.Replace(result,
             @"\s*AND\s*\(\s*\(\s*1\s*=\s*1.*?\)\s*\)\s*;?\s*$",

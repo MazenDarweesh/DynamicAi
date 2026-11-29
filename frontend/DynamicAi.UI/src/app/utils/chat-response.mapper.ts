@@ -109,7 +109,7 @@ export function mapDirectedAskResponse(
         };
     } else if (isPredictionWithDataIntent) {
         const insights = res?.queryInsights || res?.QueryInsights;
-        const predictionText = insights?.Reasoning || insights?.reasoning || msgText || '';
+        const predictionText = res?.predictionMessage || res?.PredictionMessage || insights?.Reasoning || insights?.reasoning || msgText || '';
 
         newMessage = {
             isAi: true,

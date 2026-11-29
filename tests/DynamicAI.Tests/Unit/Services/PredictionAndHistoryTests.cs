@@ -49,7 +49,7 @@ public class PredictionAndHistoryTests
             {
                 PageId = 244,
                 Question = "هات عقود العميل أحمد",
-                SqlExecuted = "SELECT TOP 100 ContractID FROM ContractViewWithPaid WHERE CustomerName LIKE N'%أحمد%'",
+                SqlExecuted = "SELECT TOP 1000 ContractID FROM ContractViewWithPaid WHERE CustomerName LIKE N'%أحمد%'",
                 IsRelevantForContext = true,
                 CreatedAt = baseTime.AddMinutes(1)
             },
@@ -57,6 +57,7 @@ public class PredictionAndHistoryTests
             {
                 PageId = 244,
                 Question = "هل تقصد فواتير عام 2025 أم كل السنوات؟",
+                Intent = "Clarification",
                 SqlExecuted = null,
                 IsRelevantForContext = true,
                 CreatedAt = baseTime.AddMinutes(2)
@@ -186,5 +187,139 @@ public class PredictionAndHistoryTests
         capturedRequest!.SystemPrompt.Should().Contain("[VERIFIED_MATH_SUMMARY]");
         capturedRequest.SystemPrompt.Should().Contain("Count=4 | Mean=250 | Min=100 | Max=400");
         capturedRequest.SystemPrompt.Should().Contain("NextPeriodForecast=500");
+    }
+
+    [Fact]
+    public async Task GeneratePredictionWithUsageAsync_ShouldReturnTokensAndCapturedCost()
+    {
+        var llmClient = A.Fake<ILlmClient>();
+        var usageTracker = A.Fake<ILlmUsageTracker>();
+        var contextService = A.Fake<IConversationContextService>();
+        var logger = A.Fake<ILogger<PredictionService>>();
+
+        A.CallTo(() => contextService.GetRecentContextAsync("sess-usage", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>()));
+
+        A.CallTo(() => llmClient.GenerateAsync(A<LlmRequest>._, A<CancellationToken>._))
+            .Returns(Task.FromResult(new LlmResponse("التوقع: 300", 120, 45, 30, "gemini-flash")));
+
+        A.CallTo(() => usageTracker.TrackLlmCallAsync(
+                LlmOperationType.Prediction,
+                A<string>._,
+                120,
+                45,
+                30,
+                "default",
+                5,
+                "gemini-flash",
+                A<CancellationToken>._))
+            .Returns(Task.FromResult(0.0025m));
+
+        var sut = new PredictionService(llmClient, usageTracker, contextService, logger);
+
+        var result = await sut.GeneratePredictionWithUsageAsync(
+            "توقع مبيعات الشهر القادم",
+            "sess-usage",
+            tenantId: "default",
+            companyId: 5,
+            queryLogId: Guid.NewGuid(),
+            pageId: 244);
+
+        result.Text.Should().Be("التوقع: 300");
+        result.InputTokens.Should().Be(120);
+        result.OutputTokens.Should().Be(45);
+        result.CachedTokens.Should().Be(30);
+        result.CostUsd.Should().Be(0.0025m);
+    }
+
+    [Fact]
+    public void CompressSqlForHistory_ShouldStripTop1000Only_AndPreserveExplicitTopN()
+    {
+        ConversationHistoryFormatter.CompressSqlForHistory("SELECT TOP 1000 ContractID, Name FROM ContractViewWithPaid")
+            .Should().Be("SELECT ContractID, Name FROM ContractViewWithPaid;");
+
+        ConversationHistoryFormatter.CompressSqlForHistory("SELECT TOP 10 ContractID, Name FROM ContractViewWithPaid")
+            .Should().Be("SELECT TOP 10 ContractID, Name FROM ContractViewWithPaid;");
+
+        ConversationHistoryFormatter.CompressSqlForHistory("SELECT TOP 5 ContractID FROM ContractViewWithPaid")
+            .Should().Be("SELECT TOP 5 ContractID FROM ContractViewWithPaid;");
+    }
+
+    [Fact]
+    public void BuildConversationHistoryBlock_ShouldIgnoreNonClarificationSqlLessTurns_AndPreserveTop10()
+    {
+        var baseTime = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+
+        var history = new List<ConversationTurn>
+        {
+            new()
+            {
+                PageId = 244,
+                Question = "اعرض آخر 10 فواتير",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 10 ContractID FROM ContractViewWithPaid ORDER BY CreatedAt DESC",
+                IsRelevantForContext = true,
+                CreatedAt = baseTime
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "توقع مبيعات الشهر القادم",
+                Intent = "Prediction",
+                SqlExecuted = null,
+                IsRelevantForContext = true,
+                CreatedAt = baseTime.AddMinutes(1)
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "شكراً لك",
+                Intent = "Chat",
+                SqlExecuted = null,
+                IsRelevantForContext = true,
+                CreatedAt = baseTime.AddMinutes(2)
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "سؤال المستخدم: هات الفواتير | سؤال التوضيح: لأي فرع؟",
+                Intent = "Clarification",
+                SqlExecuted = null,
+                IsRelevantForContext = true,
+                CreatedAt = baseTime.AddMinutes(3)
+            }
+        };
+
+        var block = ConversationHistoryFormatter.BuildConversationHistoryBlock(history, currentPageId: 244);
+
+        block.Should().Contain("[Turn 1] Clarification Asked: \"سؤال المستخدم: هات الفواتير | سؤال التوضيح: لأي فرع؟\"");
+        block.Should().Contain("[Turn 2] Q: \"اعرض آخر 10 فواتير\"");
+        block.Should().Contain("SQL: SELECT TOP 10 ContractID FROM ContractViewWithPaid ORDER BY CreatedAt DESC;");
+        block.Should().NotContain("توقع مبيعات الشهر القادم");
+        block.Should().NotContain("شكراً لك");
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("", true)]
+    [InlineData("   ", true)]
+    [InlineData("المبيعات", true)]
+    [InlineData("اعرض الفواتير", true)]
+    [InlineData("هات منهم اللي فوق 50000", true)]
+    [InlineData("اعرض العقود دي فقط", true)]
+    [InlineData("فين التوقع بتاع الشهر الجاي", true)]
+    [InlineData("لماذا انخفضت المبيعات اليوم", true)]
+    [InlineData("Show only those invoices", true)]
+    [InlineData("Filter the previous results", true)]
+    [InlineData("Why did revenue drop yesterday", true)]
+    [InlineData("Do it for all branches", true)]
+    [InlineData("اعرض آخر 10 فواتير مشتريات", false)]
+    [InlineData("عايز بيانات العميل لولو", false)]
+    [InlineData("اعرض أسعار المنتجات العادية اليوم", false)]
+    [InlineData("احسب إجمالي المبيعات بسعر الصرف", false)]
+    [InlineData("Show top 10 sales invoices for 2025", false)]
+    public void FollowUpQuestionDetector_ShouldClassifyQuestionsAccurately(string? question, bool expectedIsFollowUp)
+    {
+        FollowUpQuestionDetector.IsLikelyFollowUp(question).Should().Be(expectedIsFollowUp);
     }
 }
