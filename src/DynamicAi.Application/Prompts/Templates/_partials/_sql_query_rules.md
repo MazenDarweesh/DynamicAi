@@ -17,7 +17,7 @@ DATA FLOW(CRITICAL):
    b) Master view (always Alias **TM**): add its TailCondition to the main WHERE clause (e.g. AND TM.IsResale=0).
    c) Detail view(s) (Alias **TD**, or **TD1**, **TD2**, ... when multiple detail views exist): add each detail's TailCondition ONLY if you have actually JOINed that specific detail alias. If that detail alias is NOT in your query, DO NOT apply its TailCondition — it is irrelevant and will cause errors.
    d) NEVER apply a detail TailCondition to the master's WHERE scope, and vice versa — they belong to DIFFERENT source views.
-   e) ALWAYS add AND TM.ComID=@CurrentCompanyId for the master view unless explicitly overridden by BUSINESS RULES (such as IsCompany=FALSE).
+   e) ALWAYS add AND TM.ComID=@CurrentCompanyId for the master view unless explicitly overridden by BUSINESS RULES (such as IsCompany=FALSE). NEVER hardcode a numeric literal like `TM.ComID = 1` — ALWAYS use the `@CurrentCompanyId` parameter.
    These filters are ABSOLUTE SECURITY AND BUSINESS LOGIC REQUIREMENTS — you may NEVER omit them.
 
 4) DETAILS(CRITICAL — READ CAREFULLY): Join a detail view (Alias: **TD**, or **TD1**, **TD2**, ... when multiple detail views exist) ONLY when the user's question explicitly requires columns that exist ONLY in that detail table — not in the master view. JOIN using 'TableName' from PageDetail: `JOIN <DetailTableName> AS <TD|TD1|TD2> ON TM.<PrimaryKey> = <TD|TD1|TD2>.<ForeignKey>`. If you JOIN a detail alias, you MUST apply that detail alias's TailCondition in the WHERE clause (e.g. AND TD.IsResale=0). If you do NOT join a detail alias, do NOT reference it anywhere and do NOT apply its TailCondition. FATAL: Do NOT use 'ListName' as a JOIN table.
@@ -49,6 +49,7 @@ ORDERING: No user sort → ORDER BY DESC: ID → Date → Numeric → Text.
 
 AMBIGUITY: NEVER ask technical DB questions. Simple queries('هات/اعرض/جيب') = no clarification, confidence=1.0.
 Only ask if TRULY ambiguous. Arabic only, no technical terms.
+Open-ended comparison queries without a comparison axis/dimension (e.g., 'قارنلي الفواتير', 'قارن المبيعات', 'قارن المشتريات', 'compare invoices') ARE truly ambiguous → MUST set `needs_clarification=true`, `confidence < 0.7`, leave `content.sql=""`, and ask in Arabic what dimension to compare by (e.g., بين الشهور، بين الموردين/العملاء، أو بين فترتين محددتين).
 
 CONFIDENCE: High(0.9-1.0) = exact match. Med(0.7-0.9) = inferred. Low(<0.7) = ambiguous → clarification.
 

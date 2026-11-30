@@ -101,17 +101,27 @@ public class UnifiedQueryHandler : IUnifiedQueryHandler
             };
         }
 
+        // Start parallel schema prefetch upfront so both Cache HITs and LLM flows use Targeted Schema Cache.
+        var schemaPrefetchTask = finalContext != null
+            ? StartSchemaPrefetchIfApplicable(finalContext, context?.ConnectionString, cancellationToken)
+            : null;
+
         // Phase 0: Cache Bypass
-        var cachedResult = await TryExecuteCachedSqlAsync(userQuestion, context, tenantId, companyId, finalContext, currentPageId, cancellationToken);
+        var cachedResult = await TryExecuteCachedSqlAsync(
+            userQuestion,
+            context,
+            tenantId,
+            companyId,
+            finalContext,
+            currentPageId,
+            schemaPrefetchTask,
+            cancellationToken);
         if (cachedResult != null) return cachedResult;
 
         if (finalContext == null)
         {
             throw new InvalidOperationException("InjectedContext (ExplicitContext) is required for directed page query execution.");
         }
-
-        // Phase 1: Parallel Schema Prefetch
-        var schemaPrefetchTask = StartSchemaPrefetchIfApplicable(finalContext, context?.ConnectionString, cancellationToken);
 
         // Phase 2: Load Synonyms
         List<ColumnSynonym> approvedSynonyms;
@@ -605,6 +615,7 @@ public class UnifiedQueryHandler : IUnifiedQueryHandler
         int? companyId,
         ShippedPageContext? finalContext,
         int currentPageId,
+        Task<Dictionary<string, HashSet<string>>>? schemaPrefetchTask,
         CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(context?.CachedSql)) return null;
@@ -620,7 +631,7 @@ public class UnifiedQueryHandler : IUnifiedQueryHandler
                 context.CachedPageId ?? currentPageId,
                 context,
                 ct,
-                schemaPrefetchTask: null);
+                schemaPrefetchTask: schemaPrefetchTask);
 
             cachedSqlResult.IsCached = true;
             cachedSqlResult.CacheId = context.CachedCacheId;

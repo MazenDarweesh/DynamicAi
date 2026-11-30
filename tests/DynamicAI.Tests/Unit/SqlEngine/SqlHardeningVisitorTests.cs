@@ -237,4 +237,124 @@ public class SqlHardeningVisitorTests
         normalized.Should().Contain(") AND (TM.IsResale = 0)");
         normalized.Should().NotContain("1 = 1");
     }
+
+    [Fact]
+    public void Visit_WhenLlmHardcodesMatchingCompanyIdLiteral_ShouldParameterizeWithoutDuplicating()
+    {
+        var sql = "SELECT TM.ContractID FROM ContractViewWithPaid TM WHERE TM.ComID = 42 AND TM.Total > 10";
+
+        var (rewritten, parameters) = Harden(
+            sql,
+            companyId: 42,
+            enforceCompanyFilter: true,
+            masterViewName: "ContractViewWithPaid");
+
+        rewritten.Should().Contain("TM.ComID = @CurrentCompanyId");
+        rewritten.Should().Contain("TM.Total > 10");
+        rewritten.Should().NotContain("42");
+        var occurrences = System.Text.RegularExpressions.Regex.Matches(
+            rewritten, @"ComID\s*=\s*@CurrentCompanyId", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+        occurrences.Should().Be(1);
+        parameters.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(42);
+    }
+
+    [Fact]
+    public void Visit_WhenLlmEmitsBothLiteralAndParameterizedCompanyId_ShouldDeduplicateLiteral()
+    {
+        var sql = "SELECT TM.ContractID FROM ContractViewWithPaid TM WHERE TM.ComID = 1 AND TM.Total > 10 AND TM.ComID = @CurrentCompanyId";
+
+        var (rewritten, parameters) = Harden(
+            sql,
+            companyId: 1,
+            enforceCompanyFilter: true,
+            masterViewName: "ContractViewWithPaid");
+
+        rewritten.Should().Contain("TM.Total > 10");
+        rewritten.Should().Contain("TM.ComID = @CurrentCompanyId");
+        rewritten.Should().NotContain("ComID = 1");
+        var occurrences = System.Text.RegularExpressions.Regex.Matches(
+            rewritten, @"ComID\s*=\s*@CurrentCompanyId", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+        occurrences.Should().Be(1);
+        parameters.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(1);
+    }
+
+    [Fact]
+    public void Visit_WhenLlmHardcodesDifferentCompanyIdLiteral_ShouldNotOverwriteAndShouldAppendCurrentCompanyId()
+    {
+        var sql = "SELECT TM.ContractID FROM ContractViewWithPaid TM WHERE TM.ComID = 999";
+
+        var (rewritten, parameters) = Harden(
+            sql,
+            companyId: 1,
+            enforceCompanyFilter: true,
+            masterViewName: "ContractViewWithPaid");
+
+        rewritten.Should().Contain("TM.ComID = 999");
+        rewritten.Should().Contain("TM.ComID = @CurrentCompanyId");
+        parameters.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(1);
+    }
+
+    [Fact]
+    public void Visit_WhenCompanyIdIsInsideOrBypass_ShouldStillWrapAndAppendCurrentCompanyId()
+    {
+        var sql = "SELECT TM.ContractID FROM ContractViewWithPaid TM WHERE TM.ComID = 1 OR 1 = 1";
+
+        var (rewritten, parameters) = Harden(
+            sql,
+            companyId: 1,
+            enforceCompanyFilter: true,
+            masterViewName: "ContractViewWithPaid");
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ");
+        normalized.Should().Contain(") AND TM.ComID = @CurrentCompanyId");
+        parameters.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(1);
+    }
+
+    [Fact]
+    public void Visit_WhenOuterQueryWrapsDerivedTable_ShouldEnforceCompanyFilterOnInnerMasterQueryNotOuter()
+    {
+        var sqlInnerOmitsComId = @"
+            SELECT *
+            FROM (
+                SELECT TOP 10 TM.ContractID, TM.Total
+                FROM ContractViewWithPaid TM
+                ORDER BY TM.ContractID DESC
+            ) AS Sub
+            WHERE Sub.Total > 50000";
+
+        var (rewritten1, params1) = Harden(
+            sqlInnerOmitsComId,
+            companyId: 1,
+            enforceCompanyFilter: true,
+            masterViewName: "ContractViewWithPaid");
+
+        var norm1 = System.Text.RegularExpressions.Regex.Replace(rewritten1, @"\s+", " ").Trim().TrimEnd(';');
+        norm1.Should().Contain("FROM ContractViewWithPaid AS TM WHERE TM.ComID = @CurrentCompanyId ORDER BY");
+        norm1.Should().EndWith("WHERE Sub.Total > 50000");
+        params1.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(1);
+
+        var sqlInnerWithDuplicate = @"
+            SELECT *
+            FROM (
+                SELECT TOP 10 TM.ContractID, TM.Total
+                FROM ContractViewWithPaid TM
+                WHERE TM.ComID = 1 AND TM.ComID = @CurrentCompanyId
+                ORDER BY TM.ContractID DESC
+            ) AS Sub
+            WHERE Sub.Total > 50000";
+
+        var (rewritten2, params2) = Harden(
+            sqlInnerWithDuplicate,
+            companyId: 1,
+            enforceCompanyFilter: true,
+            masterViewName: "ContractViewWithPaid");
+
+        var norm2 = System.Text.RegularExpressions.Regex.Replace(rewritten2, @"\s+", " ").Trim().TrimEnd(';');
+        norm2.Should().NotContain("ComID = 1");
+        norm2.Should().EndWith("WHERE Sub.Total > 50000");
+        var occurrences = System.Text.RegularExpressions.Regex.Matches(
+            norm2, @"ComID\s*=\s*@CurrentCompanyId", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+        occurrences.Should().Be(1);
+        params2.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(1);
+    }
 }

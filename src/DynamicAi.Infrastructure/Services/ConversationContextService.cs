@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using DynamicAi.Application.Interfaces;
 using DynamicAi.Domain.Entities;
 using Microsoft.Extensions.Caching.Memory;
@@ -92,6 +93,7 @@ public class ConversationContextService : IConversationContextService
             var cacheKey = $"context-{sessionId}";
             var sessionLock = _sessionLocks.GetOrAdd(sessionId, _ => new SemaphoreSlim(1, 1));
             int totalTurns;
+            bool deduplicated = false;
 
             await sessionLock.WaitAsync(cancellationToken);
             try
@@ -99,7 +101,35 @@ public class ConversationContextService : IConversationContextService
                 var existing = _cache.Get<List<ConversationTurn>>(cacheKey);
                 var history = existing != null ? new List<ConversationTurn>(existing) : new List<ConversationTurn>();
 
-                history.Add(turn);
+                int lastSamePageIdx = history.FindLastIndex(
+                    x => x.PageId == turn.PageId && x.IsRelevantForContext == turn.IsRelevantForContext);
+
+                if (lastSamePageIdx >= 0 &&
+                    string.Equals(history[lastSamePageIdx].Intent, turn.Intent, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(NormalizeForDedup(history[lastSamePageIdx].Question), NormalizeForDedup(turn.Question), StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(NormalizeForDedup(history[lastSamePageIdx].SqlExecuted), NormalizeForDedup(turn.SqlExecuted), StringComparison.OrdinalIgnoreCase))
+                {
+                    var previous = history[lastSamePageIdx];
+                    var updatedTurn = new ConversationTurn
+                    {
+                        Id = previous.Id,
+                        SessionId = turn.SessionId,
+                        Question = turn.Question,
+                        Intent = turn.Intent,
+                        SqlExecuted = turn.SqlExecuted,
+                        ResultSampleJson = turn.ResultSampleJson ?? previous.ResultSampleJson,
+                        PageId = turn.PageId,
+                        IsRelevantForContext = turn.IsRelevantForContext,
+                        CreatedAt = turn.CreatedAt
+                    };
+                    history.RemoveAt(lastSamePageIdx);
+                    history.Add(updatedTurn);
+                    deduplicated = true;
+                }
+                else
+                {
+                    history.Add(turn);
+                }
 
                 if (history.Count > _maxHistoryTurns)
                 {
@@ -119,12 +149,13 @@ public class ConversationContextService : IConversationContextService
             }
 
             _logger.LogInformation(
-                "Context saved for session {SessionId}: Intent={Intent}, HasSql={HasSql}, HasSample={HasSample}, TotalTurns={TotalTurns}",
+                "Context saved for session {SessionId}: Intent={Intent}, HasSql={HasSql}, HasSample={HasSample}, TotalTurns={TotalTurns}, Deduplicated={Deduplicated}",
                 sessionId.Length > 20 ? sessionId[..20] + "..." : sessionId,
                 intent,
                 !string.IsNullOrEmpty(sqlExecuted),
                 !string.IsNullOrEmpty(sampleJson),
-                totalTurns);
+                totalTurns,
+                deduplicated);
             _logger.LogDebug(
                 "Context turn details for session {SessionId}: Question={Question}, SampleLength={SampleLength}",
                 sessionId.Length > 20 ? sessionId[..20] + "..." : sessionId,
@@ -310,6 +341,11 @@ public class ConversationContextService : IConversationContextService
     private static bool IsChatOnlyIntent(string? intent) =>
         string.Equals(intent, "Chat", StringComparison.OrdinalIgnoreCase) ||
         string.Equals(intent, "DirectedIntegration_Chat", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeForDedup(string? value) =>
+        string.IsNullOrWhiteSpace(value)
+            ? string.Empty
+            : Regex.Replace(value.Trim(), @"\s+", " ");
 
     private MemoryCacheEntryOptions CreateCacheEntryOptions(string sessionId) =>
         new MemoryCacheEntryOptions

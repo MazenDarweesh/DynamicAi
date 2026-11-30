@@ -485,6 +485,64 @@ public class UnifiedQueryHandlerSchemaPrefetchTests
         A.CallTo(() => _scopeFactory.CreateScope()).MustNotHaveHappened();
     }
 
+    [Fact]
+    public async Task HandleAsync_OnCacheHit_ShouldPassTargetedSchemaPrefetchTaskToSqlPipeline()
+    {
+        var sut = CreateSut();
+        var baseCtx = CreateContextWithConnectionString();
+        const string cachedSql = "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid AS TM WHERE TM.ComID = @CurrentCompanyId";
+        var ctx = new IntentHandlerContext
+        {
+            TenantId = baseCtx.TenantId,
+            CompanyId = baseCtx.CompanyId,
+            ExplicitPageId = baseCtx.ExplicitPageId,
+            ConnectionString = baseCtx.ConnectionString,
+            QueryLogId = baseCtx.QueryLogId,
+            InjectedContext = baseCtx.InjectedContext,
+            CachedSql = cachedSql,
+            CachedCacheId = "cache-hit-244",
+            CachedIntent = "DataRetrieval"
+        };
+
+        var expectedSchemaMap = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ContractViewWithPaid"] = new(StringComparer.OrdinalIgnoreCase) { "ContractID", "ComID" }
+        };
+
+        A.CallTo(() => _schemaProvider.GetSchemaForViewsAsync(
+                ctx.ConnectionString!,
+                A<IEnumerable<string>>._,
+                A<CancellationToken>._))
+            .Returns(Task.FromResult(expectedSchemaMap));
+
+        Task<Dictionary<string, HashSet<string>>>? capturedPrefetchTask = null;
+        A.CallTo(() => _sqlPipeline.ExecuteAsync(
+                cachedSql,
+                ctx.TenantId!,
+                ctx.CompanyId,
+                ctx.InjectedContext,
+                244,
+                ctx,
+                A<CancellationToken>._,
+                A<Task<Dictionary<string, HashSet<string>>>?>._,
+                A<Dictionary<string, object?>?>._))
+            .Invokes(call => capturedPrefetchTask = call.GetArgument<Task<Dictionary<string, HashSet<string>>>?>(7))
+            .Returns(Task.FromResult(new QueryExecutionResult
+            {
+                RewrittenSql = cachedSql,
+                Data = Array.Empty<object>()
+            }));
+
+        var result = await sut.HandleAsync("اعرض الفواتير", ctx);
+
+        result.IsSuccess.Should().BeTrue();
+        result.IsCached.Should().BeTrue();
+        capturedPrefetchTask.Should().NotBeNull();
+        (await capturedPrefetchTask!).Should().ContainKey("ContractViewWithPaid");
+        A.CallTo(() => _llmClient.GenerateAsync(A<LlmRequest>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
     private sealed class RecordingLogger<T> : ILogger<T>
     {
         public List<(LogLevel Level, string Message, Exception? Exception)> Entries { get; } = new();

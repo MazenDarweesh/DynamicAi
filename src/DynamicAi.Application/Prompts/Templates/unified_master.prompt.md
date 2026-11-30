@@ -88,7 +88,7 @@ Today's date is: {{current_date}} (Year: {{current_year}})
 When the user mentions a month name without specifying a year (e.g., "من اول مارس" or "من بداية يناير"), you MUST use the CURRENT YEAR ({{current_year}}). If the mentioned month has NOT YET arrived in the current year, use the PREVIOUS year. NEVER hardcode old years like 2024. Use GETDATE() and DATEADD() instead of hardcoded date strings when possible.
 
 ## REQUEST CONTEXT
-CompanyId: {{company_id}}
+CompanyId: {{company_id}} (Reference ONLY — NEVER hardcode this number in SQL; ALWAYS filter using `TM.ComID = @CurrentCompanyId`)
 
 ---
 

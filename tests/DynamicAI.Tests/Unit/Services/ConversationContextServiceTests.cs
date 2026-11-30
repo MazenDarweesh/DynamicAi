@@ -348,5 +348,90 @@ namespace DynamicAI.Tests.Unit.Services
             directedChatTurn.IsRelevantForContext.Should().BeFalse();
             directedChatTurn.ResultSampleJson.Should().BeNull();
         }
+
+        [Fact]
+        public async Task SaveTurnAsync_ConsecutiveIdenticalTurnSamePage_ShouldDeduplicateAndRefreshTimestampAndSample()
+        {
+            var sessionId = "dedup-consecutive-session";
+            var rows1 = new List<dynamic>
+            {
+                new Dictionary<string, object> { ["Id"] = 1, ["Amount"] = 100 }
+            };
+            var rows2 = new List<dynamic>
+            {
+                new Dictionary<string, object> { ["Id"] = 2, ["Amount"] = 200 }
+            };
+
+            await _sut.SaveTurnAsync(
+                sessionId,
+                "هات آخر 10 فواتير",
+                "DataRetrieval",
+                sqlExecuted: "SELECT TOP 10 TM.ID FROM Contracts AS TM",
+                resultData: rows1,
+                pageId: 289);
+
+            var firstRead = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            var firstId = firstRead.Single().Id;
+            var firstTimestamp = firstRead.Single().CreatedAt;
+
+            await Task.Delay(15);
+
+            await _sut.SaveTurnAsync(
+                sessionId,
+                "  هات   آخر 10 فواتير ",
+                "DataRetrieval",
+                sqlExecuted: "SELECT TOP 10\n  TM.ID FROM Contracts AS TM",
+                resultData: rows2,
+                pageId: 289);
+
+            var afterRead = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            afterRead.Should().ContainSingle();
+            afterRead[0].Id.Should().Be(firstId);
+            afterRead[0].CreatedAt.Should().BeAfter(firstTimestamp);
+            afterRead[0].ResultSampleJson.Should().Contain("\"Amount\":200");
+        }
+
+        [Fact]
+        public async Task SaveTurnAsync_SameQuestionDifferentPage_ShouldNotDeduplicate()
+        {
+            var sessionId = "dedup-diff-page-session";
+
+            await _sut.SaveTurnAsync(sessionId, "هات الفواتير", "DataRetrieval", sqlExecuted: "SELECT 1", pageId: 289);
+            await _sut.SaveTurnAsync(sessionId, "هات الفواتير", "DataRetrieval", sqlExecuted: "SELECT 1", pageId: 244);
+
+            var page289 = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            var page244 = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 244);
+            var allPages = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: null);
+
+            page289.Should().ContainSingle();
+            page244.Should().ContainSingle();
+            allPages.Should().HaveCount(2);
+        }
+
+        [Fact]
+        public async Task SaveTurnAsync_SameQuestionDifferentSql_ShouldNotDeduplicate()
+        {
+            var sessionId = "dedup-diff-sql-session";
+
+            await _sut.SaveTurnAsync(sessionId, "هات الفواتير", "DataRetrieval", sqlExecuted: "SELECT TOP 10 ID FROM A", pageId: 289);
+            await _sut.SaveTurnAsync(sessionId, "هات الفواتير", "DataRetrieval", sqlExecuted: "SELECT TOP 20 ID FROM A", pageId: 289);
+
+            var context = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            context.Should().HaveCount(2);
+        }
+
+        [Fact]
+        public async Task SaveTurnAsync_SameQuestionNonConsecutive_ShouldRetainBothTurns()
+        {
+            var sessionId = "dedup-nonconsecutive-session";
+
+            await _sut.SaveTurnAsync(sessionId, "هات آخر 10 فواتير", "DataRetrieval", sqlExecuted: "SELECT TOP 10 ID FROM A", pageId: 289);
+            await _sut.SaveTurnAsync(sessionId, "كم عددهم؟", "DataRetrieval", sqlExecuted: "SELECT COUNT(*) FROM A", pageId: 289);
+            await _sut.SaveTurnAsync(sessionId, "هات آخر 10 فواتير", "DataRetrieval", sqlExecuted: "SELECT TOP 10 ID FROM A", pageId: 289);
+
+            var context = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            context.Should().HaveCount(3);
+            context.Select(t => t.Question).Should().Equal("هات آخر 10 فواتير", "كم عددهم؟", "هات آخر 10 فواتير");
+        }
     }
 }

@@ -85,7 +85,10 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
 
         if (isOutermost && !_companyFilterApplied && _enforceCompanyFilter && _companyId.HasValue)
         {
-            EnsureCompanyFilter(node);
+            foreach (var target in ResolveCompanyFilterTargets(node))
+            {
+                EnsureCompanyFilter(target);
+            }
             _companyFilterApplied = true;
         }
 
@@ -119,18 +122,86 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         }
     }
 
+    private IEnumerable<QuerySpecification> ResolveCompanyFilterTargets(QuerySpecification outerNode)
+    {
+        if (HasMasterTable(outerNode))
+        {
+            return new[] { outerNode };
+        }
+
+        var innerTargets = _queryTables.Keys
+            .Where(spec => !ReferenceEquals(spec, outerNode) && HasMasterTable(spec))
+            .ToList();
+
+        return innerTargets.Count > 0 ? innerTargets : new[] { outerNode };
+    }
+
+    private bool HasMasterTable(QuerySpecification spec)
+    {
+        if (!_queryTables.TryGetValue(spec, out var tables) || tables.Count == 0)
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(_masterViewName))
+        {
+            return true;
+        }
+
+        return tables.Any(t =>
+            SqlIdentifierNormalizer.NormalizeTableName(t.TableName)
+                .Equals(_masterViewName, StringComparison.OrdinalIgnoreCase));
+    }
+
     private void EnsureCompanyFilter(QuerySpecification queryNode)
     {
         if (!_companyId.HasValue) return;
 
         Parameters["@CurrentCompanyId"] = _companyId.Value;
 
-        if (queryNode.WhereClause != null)
+        if (queryNode.WhereClause?.SearchCondition != null)
         {
-            var checkVisitor = new CompanyFilterCheckVisitor();
-            queryNode.WhereClause.Accept(checkVisitor);
-            if (checkVisitor.Found)
+            var conjuncts = ExtractAllTopLevelConjuncts(queryNode.WhereClause.SearchCondition).ToList();
+            bool hasParameterized = conjuncts.Any(IsParameterizedCompanyComparison);
+            var matchingLiterals = conjuncts
+                .Where(c => IsMatchingCompanyLiteralComparison(c, _companyId.Value))
+                .ToList();
+
+            if (hasParameterized)
             {
+                if (matchingLiterals.Count > 0)
+                {
+                    var remaining = conjuncts
+                        .Where(c => !IsMatchingCompanyLiteralComparison(c, _companyId.Value))
+                        .ToList();
+                    if (remaining.Count > 0)
+                    {
+                        queryNode.WhereClause.SearchCondition = RebuildAndChain(remaining);
+                    }
+                }
+                return;
+            }
+
+            if (matchingLiterals.Count > 0)
+            {
+                var firstLiteralCmp = (BooleanComparisonExpression)matchingLiterals[0];
+                if (IsMatchingIntegerLiteral(firstLiteralCmp.SecondExpression, _companyId.Value))
+                {
+                    firstLiteralCmp.SecondExpression = new VariableReference { Name = "@CurrentCompanyId" };
+                }
+                else if (IsMatchingIntegerLiteral(firstLiteralCmp.FirstExpression, _companyId.Value))
+                {
+                    firstLiteralCmp.FirstExpression = new VariableReference { Name = "@CurrentCompanyId" };
+                }
+
+                if (matchingLiterals.Count > 1)
+                {
+                    var deduped = conjuncts
+                        .Where(c => ReferenceEquals(c, firstLiteralCmp) ||
+                                    !IsMatchingCompanyLiteralComparison(c, _companyId.Value))
+                        .ToList();
+                    queryNode.WhereClause.SearchCondition = RebuildAndChain(deduped);
+                }
                 return;
             }
         }
@@ -302,6 +373,18 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
             .ToList();
         if (conjuncts.Count == 0) return;
 
+        BooleanExpression rebuilt = RebuildAndChain(conjuncts);
+
+        if (!string.IsNullOrWhiteSpace(effectiveAlias))
+        {
+            rebuilt.Accept(new AliasInjectorVisitor(effectiveAlias));
+        }
+
+        AppendAndCondition(queryNode, rebuilt, wrapNewConditionInParens: true);
+    }
+
+    private static BooleanExpression RebuildAndChain(IReadOnlyList<BooleanExpression> conjuncts)
+    {
         BooleanExpression rebuilt = conjuncts[0];
         for (int i = 1; i < conjuncts.Count; i++)
         {
@@ -313,12 +396,7 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
             };
         }
 
-        if (!string.IsNullOrWhiteSpace(effectiveAlias))
-        {
-            rebuilt.Accept(new AliasInjectorVisitor(effectiveAlias));
-        }
-
-        AppendAndCondition(queryNode, rebuilt, wrapNewConditionInParens: true);
+        return rebuilt;
     }
 
     private static BooleanExpression WrapIfOr(BooleanExpression expr) =>
@@ -445,38 +523,48 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
     public override void Visit(StringLiteral node) { /* Parameter binding deferred to Dapper */ }
     public override void Visit(FromClause node) { /* Tenant isolation handled by the views */ }
 
-    private sealed class CompanyFilterCheckVisitor : TSqlFragmentVisitor
+    private static IEnumerable<BooleanExpression> ExtractAllTopLevelConjuncts(BooleanExpression expr)
     {
-        public bool Found { get; private set; }
+        expr = UnwrapOuterParentheses(expr);
 
-        public override void ExplicitVisit(QuerySpecification node)
+        if (expr is BooleanBinaryExpression bin && bin.BinaryExpressionType == BooleanBinaryExpressionType.And)
         {
-            // Do not descend into subqueries in WHERE when checking the current scope's filter.
+            foreach (var left in ExtractAllTopLevelConjuncts(bin.FirstExpression))
+                yield return left;
+            foreach (var right in ExtractAllTopLevelConjuncts(bin.SecondExpression))
+                yield return right;
         }
-
-        public override void Visit(BooleanComparisonExpression node)
+        else
         {
-            if (Found) return;
-
-            if (node.ComparisonType == BooleanComparisonType.Equals &&
-                ((IsComIdColumn(node.FirstExpression) && IsCurrentCompanyVar(node.SecondExpression)) ||
-                 (IsComIdColumn(node.SecondExpression) && IsCurrentCompanyVar(node.FirstExpression))))
-            {
-                Found = true;
-            }
-
-            base.Visit(node);
+            yield return expr;
         }
-
-        private static bool IsComIdColumn(ScalarExpression? expr) =>
-            expr is ColumnReferenceExpression col &&
-            col.MultiPartIdentifier?.Identifiers.LastOrDefault()?.Value?
-                .Equals("ComID", StringComparison.OrdinalIgnoreCase) == true;
-
-        private static bool IsCurrentCompanyVar(ScalarExpression? expr) =>
-            expr is VariableReference varRef &&
-            varRef.Name.Equals("@CurrentCompanyId", StringComparison.OrdinalIgnoreCase);
     }
+
+    private static bool IsParameterizedCompanyComparison(BooleanExpression expr) =>
+        expr is BooleanComparisonExpression cmp &&
+        cmp.ComparisonType == BooleanComparisonType.Equals &&
+        ((IsComIdColumn(cmp.FirstExpression) && IsCurrentCompanyVar(cmp.SecondExpression)) ||
+         (IsComIdColumn(cmp.SecondExpression) && IsCurrentCompanyVar(cmp.FirstExpression)));
+
+    private static bool IsMatchingCompanyLiteralComparison(BooleanExpression expr, int companyId) =>
+        expr is BooleanComparisonExpression cmp &&
+        cmp.ComparisonType == BooleanComparisonType.Equals &&
+        ((IsComIdColumn(cmp.FirstExpression) && IsMatchingIntegerLiteral(cmp.SecondExpression, companyId)) ||
+         (IsComIdColumn(cmp.SecondExpression) && IsMatchingIntegerLiteral(cmp.FirstExpression, companyId)));
+
+    private static bool IsComIdColumn(ScalarExpression? expr) =>
+        expr is ColumnReferenceExpression col &&
+        col.MultiPartIdentifier?.Identifiers.LastOrDefault()?.Value?
+            .Equals("ComID", StringComparison.OrdinalIgnoreCase) == true;
+
+    private static bool IsCurrentCompanyVar(ScalarExpression? expr) =>
+        expr is VariableReference varRef &&
+        varRef.Name.Equals("@CurrentCompanyId", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsMatchingIntegerLiteral(ScalarExpression? expr, int companyId) =>
+        expr is IntegerLiteral literal &&
+        int.TryParse(literal.Value, out var value) &&
+        value == companyId;
 
     /// <summary>
     /// Injects the table alias onto unaliased columns in the outer predicate scope only,

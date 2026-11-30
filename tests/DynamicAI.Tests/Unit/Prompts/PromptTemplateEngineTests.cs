@@ -63,6 +63,9 @@ public class PromptTemplateEngineTests
         rendered.Should().Contain("## SECTION A: SQL GENERATION RULES");
         rendered.Should().Contain("## REQUEST CONTEXT");
         rendered.Should().Contain("CompanyId: 1");
+        rendered.Should().Contain("NEVER hardcode this number in SQL");
+        rendered.Should().Contain("WRAP_PREVIOUS");
+        rendered.Should().Contain("قارنلي الفواتير");
         rendered.Should().NotContain("Q: عايز بيانات العميل لولو");
         rendered.Should().NotContain("{{user_question}}");
 
