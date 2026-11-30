@@ -101,4 +101,63 @@ public class DbSchemaProviderTests
         // Assert
         result.Should().BeEmpty();
     }
+
+    [Fact]
+    public async Task GetSchemaForViewsAsync_WhenFetchReturnsEmpty_DoesNotCacheAndSubsequentCallRefetches()
+    {
+        // Arrange
+        using var memoryCache = new MemoryCache(new MemoryCacheOptions());
+        var emptySchema = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var populatedSchema = CreateSampleSchema();
+        var sut = new TestableDbSchemaProvider(_configuration, memoryCache, _logger, emptySchema, populatedSchema);
+        const string connectionString = "Server=.;Database=Fake;";
+        var views = new[] { "ContractViewWithPaid" };
+
+        // Act & Assert: first fetch returns empty and is NOT cached
+        var firstResult = await sut.GetSchemaForViewsAsync(connectionString, views);
+        firstResult.Should().BeEmpty();
+        sut.FetchCallCount.Should().Be(1);
+        memoryCache.Count.Should().Be(0);
+
+        // Second fetch re-fetches instead of hitting cache, then caches the non-empty schema
+        var secondResult = await sut.GetSchemaForViewsAsync(connectionString, views);
+        secondResult.Should().ContainKey("ContractViewWithPaid");
+        secondResult["ContractViewWithPaid"].Should().Contain(new[] { "ContractID", "TotalOrder", "ComID" });
+        sut.FetchCallCount.Should().Be(2);
+        memoryCache.Count.Should().Be(1);
+
+        // Third fetch hits cache without re-fetching
+        var thirdResult = await sut.GetSchemaForViewsAsync(connectionString, views);
+        thirdResult.Should().ContainKey("ContractViewWithPaid");
+        sut.FetchCallCount.Should().Be(2);
+    }
+
+    private sealed class TestableDbSchemaProvider : DbSchemaProvider
+    {
+        private readonly Queue<Dictionary<string, HashSet<string>>> _responses;
+
+        public int FetchCallCount { get; private set; }
+
+        public TestableDbSchemaProvider(
+            IConfiguration configuration,
+            IMemoryCache memoryCache,
+            ILogger<DbSchemaProvider> logger,
+            params Dictionary<string, HashSet<string>>[] responses)
+            : base(configuration, memoryCache, logger)
+        {
+            _responses = new Queue<Dictionary<string, HashSet<string>>>(responses);
+        }
+
+        protected override Task<Dictionary<string, HashSet<string>>> FetchTargetedSchemaAsync(
+            string connectionString,
+            IList<string> viewNames,
+            CancellationToken ct)
+        {
+            FetchCallCount++;
+            var next = _responses.Count > 0
+                ? _responses.Dequeue()
+                : new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            return Task.FromResult(next);
+        }
+    }
 }

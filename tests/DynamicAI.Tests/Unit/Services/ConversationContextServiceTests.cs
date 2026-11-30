@@ -475,5 +475,46 @@ namespace DynamicAI.Tests.Unit.Services
             afterRead[0].CreatedAt.Should().BeAfter(coldTimestamp);
             afterRead[0].ResultSampleJson.Should().Contain("\"Total\":750");
         }
+
+        [Fact]
+        public async Task SaveTurnAsync_TenConsecutiveDirectedIntegrationChatTurnsAfterSqlTurns_ShouldNotEvictSqlTurns()
+        {
+            // Arrange
+            var sessionId = "chat-does-not-evict-sql-session";
+            for (int i = 1; i <= 5; i++)
+            {
+                await _sut.SaveTurnAsync(
+                    sessionId,
+                    $"SQL Question {i}",
+                    "DirectedIntegration_DataRetrieval",
+                    sqlExecuted: $"SELECT {i} FROM SalesView",
+                    pageId: 244);
+            }
+
+            // Act: Save 10 consecutive Chat turns (exceeding MaxHistoryTurns=5)
+            for (int i = 1; i <= 10; i++)
+            {
+                await _sut.SaveTurnAsync(
+                    sessionId,
+                    $"Chat message {i}",
+                    "DirectedIntegration_Chat",
+                    pageId: 244);
+            }
+
+            // Assert
+            var context = await _sut.GetRecentContextAsync(sessionId, limit: 10, pageId: 244);
+            context.Should().HaveCount(5);
+            context.Select(t => t.Question).Should().Equal(
+                "SQL Question 1",
+                "SQL Question 2",
+                "SQL Question 3",
+                "SQL Question 4",
+                "SQL Question 5");
+
+            var cachedHistory = _cache.Get<List<ConversationTurn>>($"context-{sessionId}");
+            cachedHistory.Should().NotBeNull();
+            cachedHistory!.Count(t => t.IsRelevantForContext).Should().Be(5);
+            cachedHistory!.Count(t => !t.IsRelevantForContext).Should().BeLessThanOrEqualTo(2);
+        }
     }
 }

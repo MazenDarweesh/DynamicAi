@@ -39,7 +39,7 @@ public class FeedbackService : IFeedbackService
     {
         try
         {
-            var queryLog = await _queryLogRepo.GetByIdAsync(queryLogId, cancellationToken);
+            var queryLog = await GetQueryLogWithRetryAsync(queryLogId, cancellationToken);
             if (queryLog == null)
             {
                 _logger.LogWarning("[Feedback] QueryLog not found: {QueryLogId}", queryLogId);
@@ -93,7 +93,7 @@ public class FeedbackService : IFeedbackService
     {
         try
         {
-            var queryLog = await _queryLogRepo.GetByIdAsync(queryLogId, cancellationToken);
+            var queryLog = await GetQueryLogWithRetryAsync(queryLogId, cancellationToken);
             if (queryLog == null)
             {
                 _logger.LogWarning("[Feedback] QueryLog not found for negative feedback: {QueryLogId}", queryLogId);
@@ -353,4 +353,16 @@ public class FeedbackService : IFeedbackService
 
     public Task<List<ColumnSynonym>> GetApprovedSynonymsByPageAsync(int pageId, CancellationToken cancellationToken = default)
         => _synonymRepo.GetApprovedByPageAsync(pageId, cancellationToken);
+
+    private async Task<QueryLog?> GetQueryLogWithRetryAsync(Guid queryLogId, CancellationToken cancellationToken)
+    {
+        var queryLog = await _queryLogRepo.GetByIdAsync(queryLogId, cancellationToken);
+        if (queryLog != null)
+        {
+            return queryLog;
+        }
+
+        await Task.Delay(150, cancellationToken);
+        return await _queryLogRepo.GetByIdAsync(queryLogId, cancellationToken);
+    }
 }

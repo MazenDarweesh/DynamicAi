@@ -364,7 +364,7 @@ public class SqlGuardPipelineTests
         A.CallTo(() => guardPipeline.GuardAndHardenAsync(
                 A<string>._, A<string>._, A<int?>._, A<IEnumerable<TailConditionEntry>?>._,
                 A<CancellationToken>._, A<Task<Dictionary<string, HashSet<string>>>?>._,
-                A<string?>._, A<IReadOnlySet<string>?>._, A<bool>._, A<string?>._))
+                A<string?>._, A<IReadOnlySet<string>?>._, A<bool>._, A<string?>._, A<string?>._))
             .Returns(Task.FromResult(new RewrittenSqlResult("SELECT TOP 1000 TM.ContractID FROM ContractViewWithPaid TM", new Dictionary<string, object>())));
 
         A.CallTo(() => executor.ExecuteSqlAsync(A<string>._, A<Dictionary<string, object>>._, A<string?>._, A<CancellationToken>._))
@@ -398,7 +398,85 @@ public class SqlGuardPipelineTests
                     allowed.Contains("ConType") &&
                     allowed.Contains("AllowedCompanies")),
                 true,
-                "ContractViewWithPaid"))
+                "ContractViewWithPaid",
+                "ContractID"))
             .MustHaveHappenedOnceExactly();
+    }
+
+    [Fact]
+    public async Task GuardAndHardenAsync_DerivedTableWithoutTopAndWithOrderBy_ShouldThrowInvalidDataException()
+    {
+        var sql = @"
+            SELECT *
+            FROM (
+                SELECT TM.ContractID, TM.TotalOrder
+                FROM ContractViewWithPaid TM
+                ORDER BY TM.TotalOrder DESC
+            ) AS Sub
+            WHERE Sub.TotalOrder > 100";
+
+        var act = async () => await _sut.GuardAndHardenAsync(
+            sql,
+            "default",
+            companyId: 5,
+            masterViewName: "ContractViewWithPaid",
+            masterPrimaryKey: "ContractID");
+
+        await act.Should().ThrowAsync<InvalidDataException>()
+            .WithMessage("*ORDER BY*");
+    }
+
+    [Fact]
+    public async Task GuardAndHardenAsync_DerivedTableWithTopNAndOrderBy_ShouldKeepInnerOrderBy()
+    {
+        A.CallTo(() => _schemaProvider.GetSchemaMapAsync(A<CancellationToken>._, A<bool>._))
+            .Returns(Task.FromResult(CreateSampleSchema()));
+
+        var sql = @"
+            SELECT *
+            FROM (
+                SELECT TOP 20 TM.ContractID, TM.TotalOrder
+                FROM ContractViewWithPaid TM
+                ORDER BY TM.TotalOrder DESC
+            ) AS Sub
+            WHERE Sub.TotalOrder > 100";
+
+        var result = await _sut.GuardAndHardenAsync(
+            sql,
+            "default",
+            companyId: 5,
+            masterViewName: "ContractViewWithPaid",
+            masterPrimaryKey: "ContractID");
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(result.RewrittenSql, @"\s+", " ").Trim();
+        normalized.Should().Contain("TOP 20");
+        normalized.Should().Contain("ORDER BY TM.TotalOrder DESC");
+    }
+
+    [Fact]
+    public async Task GuardAndHardenAsync_DerivedTableWithTopNWithoutOrderBy_WithNullTailConditionsAndMasterPrimaryKey_ShouldInjectOrderByDesc()
+    {
+        A.CallTo(() => _schemaProvider.GetSchemaMapAsync(A<CancellationToken>._, A<bool>._))
+            .Returns(Task.FromResult(CreateSampleSchema()));
+
+        var sql = @"
+            SELECT *
+            FROM (
+                SELECT TOP 10 TM.ContractID, TM.TotalOrder
+                FROM ContractViewWithPaid TM
+            ) AS Sub
+            WHERE Sub.TotalOrder > 100";
+
+        var result = await _sut.GuardAndHardenAsync(
+            sql,
+            "default",
+            companyId: 5,
+            tailConditions: null,
+            masterViewName: "ContractViewWithPaid",
+            masterPrimaryKey: "ContractID");
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(result.RewrittenSql, @"\s+", " ").Trim();
+        normalized.Should().Contain("ORDER BY TM.ContractID DESC");
+        normalized.Should().Contain("TM.ComID = @CurrentCompanyId");
     }
 }

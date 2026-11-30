@@ -46,7 +46,8 @@ public class SqlGuardPipeline : ISqlGuardPipeline
         string? connectionString = null,
         IReadOnlySet<string>? allowedTables = null,
         bool skipCompanyFilter = false,
-        string? masterViewName = null)
+        string? masterViewName = null,
+        string? masterPrimaryKey = null)
     {
         using var guardActivity = DynamicAiTelemetry.ActivitySource.StartActivity("sql.guard");
         bool securityOk = false;
@@ -128,7 +129,8 @@ public class SqlGuardPipeline : ISqlGuardPipeline
                 entries,
                 companyId,
                 enforceCompanyFilter,
-                effectiveMasterView);
+                effectiveMasterView,
+                masterPrimaryKey);
             fragment.AcceptChildren(hardeningVisitor);
 
             var sqlGenerator = new Sql160ScriptGenerator();

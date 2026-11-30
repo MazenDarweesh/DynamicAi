@@ -1,6 +1,7 @@
 using DynamicAi.Application.Interfaces;
 using DynamicAi.Application.Models;
 using DynamicAi.Domain.Entities;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using System.Text;
 using System.Text.Json;
@@ -18,19 +19,22 @@ public class PredictionService : IPredictionService
     private readonly IConversationContextService _contextService;
     private readonly ILogger<PredictionService> _logger;
     private readonly IPredictionMathService _mathService;
+    private readonly string? _predictModel;
 
     public PredictionService(
         ILlmClient llmClient,
         ILlmUsageTracker usageTracker,
         IConversationContextService contextService,
         ILogger<PredictionService> logger,
-        IPredictionMathService? mathService = null)
+        IPredictionMathService? mathService = null,
+        IConfiguration? configuration = null)
     {
         _llmClient = llmClient;
         _usageTracker = usageTracker;
         _contextService = contextService;
         _logger = logger;
         _mathService = mathService ?? new Analytics.PredictionMathService();
+        _predictModel = ResolvePredictModel(configuration);
     }
 
     public async Task<string?> GeneratePredictionAsync(
@@ -82,6 +86,7 @@ public class PredictionService : IPredictionService
         {
             SystemPrompt = systemPrompt,
             UserMessage = userQuestion,
+            Model = _predictModel,
             Temperature = 0.2,
             MaxOutputTokens = 2048,
             UseUnifiedJsonSchema = false
@@ -308,6 +313,18 @@ public class PredictionService : IPredictionService
                 ? "عذراً، حدث خطأ أثناء المعالجة. يرجى المحاولة مرة أخرى."
                 : "Sorry, an error occurred. Please try again."
         };
+    }
+
+    private static string? ResolvePredictModel(IConfiguration? configuration)
+    {
+        var predictModel = configuration?["Gemini:PredictModel"];
+        if (!string.IsNullOrWhiteSpace(predictModel))
+        {
+            return predictModel.Trim();
+        }
+
+        var chatModel = configuration?["Gemini:ChatModel"];
+        return string.IsNullOrWhiteSpace(chatModel) ? null : chatModel.Trim();
     }
 
     private static bool DetectArabic(string text) => Regex.IsMatch(text, @"[\u0600-\u06FF]");

@@ -19,5 +19,6 @@ public interface ISqlGuardPipeline
         string? connectionString = null,
         IReadOnlySet<string>? allowedTables = null,
         bool skipCompanyFilter = false,
-        string? masterViewName = null);
+        string? masterViewName = null,
+        string? masterPrimaryKey = null);
 }

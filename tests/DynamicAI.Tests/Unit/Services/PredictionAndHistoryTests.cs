@@ -5,6 +5,7 @@ using DynamicAi.Application.Services.Handlers;
 using DynamicAi.Domain.Entities;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace DynamicAI.Tests.Unit.Services;
@@ -502,5 +503,75 @@ public class PredictionAndHistoryTests
     public void FollowUpQuestionDetector_HasDerivedTableSubquery_ShouldDetectDerivedSubqueries(string? sql, bool expected)
     {
         FollowUpQuestionDetector.HasDerivedTableSubquery(sql).Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task GeneratePredictionWithUsageAsync_WhenPredictModelConfigured_ShouldPassPredictModelToLlmRequest()
+    {
+        var llmClient = A.Fake<ILlmClient>();
+        var usageTracker = A.Fake<ILlmUsageTracker>();
+        var contextService = A.Fake<IConversationContextService>();
+        var logger = A.Fake<ILogger<PredictionService>>();
+
+        LlmRequest? capturedRequest = null;
+        A.CallTo(() => contextService.GetRecentContextAsync("sess-model", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>()));
+        A.CallTo(() => llmClient.GenerateAsync(A<LlmRequest>._, A<CancellationToken>._))
+            .Invokes(call => capturedRequest = call.GetArgument<LlmRequest>(0))
+            .Returns(Task.FromResult(new LlmResponse("Forecast: 100", 50, 20, 0, "gemini-2.5-pro")));
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Gemini:PredictModel"] = "gemini-2.5-pro",
+                ["Gemini:ChatModel"] = "gemini-2.5-flash"
+            })
+            .Build();
+
+        var sut = new PredictionService(llmClient, usageTracker, contextService, logger, configuration: configuration);
+
+        await sut.GeneratePredictionWithUsageAsync("Predict sales", "sess-model", pageId: 244);
+
+        capturedRequest.Should().NotBeNull();
+        capturedRequest!.Model.Should().Be("gemini-2.5-pro");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task GeneratePredictionWithUsageAsync_WhenPredictModelOmittedOrBlank_ShouldFallbackToChatModel(string? predictModel)
+    {
+        var llmClient = A.Fake<ILlmClient>();
+        var usageTracker = A.Fake<ILlmUsageTracker>();
+        var contextService = A.Fake<IConversationContextService>();
+        var logger = A.Fake<ILogger<PredictionService>>();
+
+        LlmRequest? capturedRequest = null;
+        A.CallTo(() => contextService.GetRecentContextAsync("sess-fallback-model", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>()));
+        A.CallTo(() => llmClient.GenerateAsync(A<LlmRequest>._, A<CancellationToken>._))
+            .Invokes(call => capturedRequest = call.GetArgument<LlmRequest>(0))
+            .Returns(Task.FromResult(new LlmResponse("Forecast: 100", 50, 20, 0, "gemini-2.5-flash")));
+
+        var settings = new Dictionary<string, string?>
+        {
+            ["Gemini:ChatModel"] = "gemini-2.5-flash"
+        };
+        if (predictModel != null)
+        {
+            settings["Gemini:PredictModel"] = predictModel;
+        }
+
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(settings)
+            .Build();
+
+        var sut = new PredictionService(llmClient, usageTracker, contextService, logger, configuration: configuration);
+
+        await sut.GeneratePredictionWithUsageAsync("Predict sales", "sess-fallback-model", pageId: 244);
+
+        capturedRequest.Should().NotBeNull();
+        capturedRequest!.Model.Should().Be("gemini-2.5-flash");
     }
 }

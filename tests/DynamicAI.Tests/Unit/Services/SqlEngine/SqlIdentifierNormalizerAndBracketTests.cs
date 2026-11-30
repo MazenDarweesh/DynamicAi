@@ -267,7 +267,7 @@ public class SqlIdentifierNormalizerAndBracketTests
         A.CallTo(() => guardPipeline.GuardAndHardenAsync(
                 A<string>._, A<string>._, A<int?>._, A<IEnumerable<TailConditionEntry>?>._,
                 A<CancellationToken>._, A<Task<Dictionary<string, HashSet<string>>>?>._,
-                A<string?>._, A<IReadOnlySet<string>?>._, A<bool>._, A<string?>._))
+                A<string?>._, A<IReadOnlySet<string>?>._, A<bool>._, A<string?>._, A<string?>._))
             .Returns(Task.FromResult(new RewrittenSqlResult("SELECT TOP 1000 TM.OrderID FROM [PurchaseOrderView] TM", new Dictionary<string, object>())));
 
         A.CallTo(() => executor.ExecuteSqlAsync(A<string>._, A<Dictionary<string, object>>._, A<string?>._, A<CancellationToken>._))
@@ -297,7 +297,8 @@ public class SqlIdentifierNormalizerAndBracketTests
                     allowed.Contains("VendorLookup") &&
                     allowed.Contains("ApprovedOrders")),
                 false,
-                "PurchaseOrderView"))
+                "PurchaseOrderView",
+                "OrderID"))
             .MustHaveHappenedOnceExactly();
     }
 

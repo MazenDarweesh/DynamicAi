@@ -68,7 +68,8 @@ public class SqlExecutionPipeline : ISqlExecutionPipeline
             context?.ConnectionString,
             allowedTables,
             skipCompanyFilter,
-            masterViewName);
+            masterViewName,
+            masterPrimaryKey: structuredContext?.MasterSetup?.PrimaryKey);
 
         var finalSql = rewrittenResult.RewrittenSql;
 

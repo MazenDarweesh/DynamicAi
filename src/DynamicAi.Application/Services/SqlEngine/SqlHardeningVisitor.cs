@@ -104,6 +104,15 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
 
         node.AcceptChildren(this);
 
+        if (_derivedTableSpecs.Contains(node) &&
+            node.OrderByClause != null &&
+            node.TopRowFilter == null &&
+            node.OffsetClause == null &&
+            node.ForClause == null)
+        {
+            node.OrderByClause = null;
+        }
+
         TryInjectDerivedTableOrderBy(node);
 
         if (isOutermost && !_companyFilterApplied && _enforceCompanyFilter && _companyId.HasValue)

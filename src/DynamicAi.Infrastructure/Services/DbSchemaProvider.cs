@@ -171,7 +171,7 @@ public class DbSchemaProvider : IDbSchemaProvider
         }
     }
 
-    private async Task<Dictionary<string, HashSet<string>>> FetchTargetedSchemaAsync(
+    protected virtual async Task<Dictionary<string, HashSet<string>>> FetchTargetedSchemaAsync(
         string connectionString,
         IList<string> viewNames,
         CancellationToken ct)

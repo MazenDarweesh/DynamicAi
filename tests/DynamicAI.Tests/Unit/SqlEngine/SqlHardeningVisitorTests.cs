@@ -16,7 +16,8 @@ public class SqlHardeningVisitorTests
         int? companyId = 1,
         bool enforceCompanyFilter = false,
         string? masterViewName = null,
-        int topRows = 1000)
+        int topRows = 1000,
+        string? masterPrimaryKey = null)
     {
         var parser = new TSql160Parser(false);
         using var reader = new StringReader(sql);
@@ -36,7 +37,8 @@ public class SqlHardeningVisitorTests
             tailConditions: tailConditions,
             companyId: companyId,
             enforceCompanyFilter: enforceCompanyFilter,
-            masterViewName: masterViewName);
+            masterViewName: masterViewName,
+            masterPrimaryKey: masterPrimaryKey);
 
         fragment.AcceptChildren(visitor);
 
@@ -387,6 +389,97 @@ public class SqlHardeningVisitorTests
             enforceCompanyFilter: false,
             masterViewName: "PurchaseOrdersView",
             topRows: 1000);
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ").Trim();
+        normalized.Should().Contain("ORDER BY TM.POID DESC");
+        var orderByOccurrences = System.Text.RegularExpressions.Regex.Matches(
+            normalized, @"\bORDER\s+BY\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+        orderByOccurrences.Should().Be(1);
+    }
+
+    [Fact]
+    public void Visit_WhenDerivedTableHasOrderByWithoutTopOffsetOrForXml_ShouldStripInnerOrderBy()
+    {
+        var sql = "SELECT * FROM (SELECT TOP 10 TM.POID FROM PurchaseOrderView AS TM ORDER BY TM.POID DESC) AS Sub";
+        var parser = new TSql160Parser(false);
+        using var reader = new StringReader(sql);
+        var fragment = parser.Parse(reader, out var errors);
+        errors.Should().BeEmpty();
+
+        var script = fragment.Should().BeOfType<TSqlScript>().Subject;
+        var outerSelect = script.Batches[0].Statements[0].Should().BeOfType<SelectStatement>().Subject;
+        var outerSpec = outerSelect.QueryExpression.Should().BeOfType<QuerySpecification>().Subject;
+        var derivedTable = outerSpec.FromClause.TableReferences[0].Should().BeOfType<QueryDerivedTable>().Subject;
+        var derivedSpec = derivedTable.QueryExpression.Should().BeOfType<QuerySpecification>().Subject;
+        derivedSpec.TopRowFilter = null;
+
+        var visitor = new SqlHardeningVisitor(
+            new Dictionary<string, object>(),
+            tenantId: "default",
+            topRows: 1000,
+            tailConditions: null,
+            companyId: null,
+            enforceCompanyFilter: false,
+            masterViewName: "PurchaseOrderView",
+            masterPrimaryKey: "POID");
+
+        fragment.AcceptChildren(visitor);
+
+        var generator = new Sql160ScriptGenerator();
+        generator.GenerateScript(fragment, out var rewritten);
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ").Trim();
+        normalized.Should().NotContain("ORDER BY");
+        normalized.Should().Contain("TOP 1000");
+
+        using var reparseReader = new StringReader(rewritten);
+        new TSql160Parser(false).Parse(reparseReader, out var reparseErrors);
+        reparseErrors.Should().BeEmpty($"Hardened SQL should re-parse cleanly: {rewritten}");
+    }
+
+    [Fact]
+    public void Visit_WhenDerivedTableHasTopNAndOrderBy_ShouldKeepInnerOrderBy()
+    {
+        var sql = @"
+            SELECT *
+            FROM (
+                SELECT TOP 15 TM.POID, TM.Total
+                FROM PurchaseOrdersView TM
+                ORDER BY TM.Total DESC
+            ) AS Sub
+            WHERE Sub.Total > 100";
+
+        var (rewritten, _) = Harden(
+            sql,
+            enforceCompanyFilter: false,
+            masterViewName: "PurchaseOrdersView",
+            topRows: 1000,
+            masterPrimaryKey: "POID");
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ").Trim();
+        normalized.Should().Contain("TOP 15");
+        normalized.Should().Contain("ORDER BY TM.Total DESC");
+        normalized.Should().NotContain("ORDER BY TM.POID DESC");
+    }
+
+    [Fact]
+    public void Visit_WhenDerivedTableHasTopNWithoutOrderBy_WithMasterPrimaryKeyAndEmptyTailConditions_ShouldInjectOrderByDesc()
+    {
+        var sql = @"
+            SELECT *
+            FROM (
+                SELECT TOP 10 TM.POID, TM.Total
+                FROM PurchaseOrdersView TM
+            ) AS Sub
+            WHERE Sub.Total > 100";
+
+        var (rewritten, _) = Harden(
+            sql,
+            tailConditions: Array.Empty<TailConditionEntry>(),
+            enforceCompanyFilter: false,
+            masterViewName: "PurchaseOrdersView",
+            topRows: 1000,
+            masterPrimaryKey: "POID");
 
         var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ").Trim();
         normalized.Should().Contain("ORDER BY TM.POID DESC");
