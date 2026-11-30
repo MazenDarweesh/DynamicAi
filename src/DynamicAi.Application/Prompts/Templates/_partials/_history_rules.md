@@ -1,4 +1,4 @@
-{{#if conversation_history}}
+﻿{{#if conversation_history}}
 ## CONVERSATION HISTORY
 PREVIOUS TURNS (most recent first; [Turn 1] is the latest query):
 {{conversation_history}}
@@ -12,4 +12,5 @@ PREVIOUS TURNS (most recent first; [Turn 1] is the latest query):
 4. **REGENERATE**: Same topic but needs substantially different SQL.
    - CRITICAL: When transforming [Turn 1] into an aggregation or top-N summary (e.g., "خليها لأعلى 5 موردين بس"), you MUST carry over and preserve all active WHERE filter conditions from [Turn 1] (such as date ranges like TM.PODate >= '...' AND TM.PODate < '...', supplier/customer filters, or status filters) unless the user explicitly asks to replace them.
 5. **NEW** (`"history_action": "STANDALONE"`): Completely different topic → Ignore ALL history.
+6. **AMBIGUOUS REFERENCE**: If the question is only a vague reference with no stated subject or value (e.g. طب اللي قبله, والتاني, نفس الحاجة) and it is NOT obvious which prior value/period/filter it points to, do NOT guess — ask a short clarification question instead of generating SQL.
 {{/if}}
