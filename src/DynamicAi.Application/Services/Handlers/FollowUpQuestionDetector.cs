@@ -8,11 +8,17 @@ namespace DynamicAi.Application.Services.Handlers;
 /// </summary>
 public static partial class FollowUpQuestionDetector
 {
+    [GeneratedRegex(@"^\s*\d+[\.\)\-:]\s*", RegexOptions.None, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex LeadingNumberPrefixRegex();
+
     [GeneratedRegex(
-        @"(?<!\p{L})(?:منهم|فيهم|منها|عليه|عليها|عليهم|ده|دي|دول|هؤلاء|نفسه|نفسها|نفسهم|السابق|السابقة|السابقين|قم\s+بذلك|بذلك|فقط|بس|كمان|أيضاً|ايضا|فين\s+التوقع|ليه|لماذا|them|those|these|previous|same|only|above|do\s+it|why)(?!\p{L})",
+        @"(?<!\p{L})(?:منهم|فيهم|منها|عليه|عليها|عليهم|ده|دي|دول|هؤلاء|نفسه|نفسها|نفسهم|السابق|السابقة|السابقين|قم\s+بذلك|بذلك|فقط|بس|كمان|أيضاً|ايضا|فين\s+التوقع|ليه|لماذا|رتبهم|رتبها|فلترهم|فلترها|صفيهم|جمعهم|احسبهم|اجمعهم|اعرضهم|هاتهم|جيبهم|عددهم|عددها|إجماليهم|اجماليهم|مجموعهم|أكبرهم|اكبرهم|أصغرهم|اصغرهم|فين|them|those|these|previous|same|only|above|do\s+it|why)(?!\p{L})",
         RegexOptions.IgnoreCase,
         matchTimeoutMilliseconds: 1000)]
     private static partial Regex FollowUpMarkerRegex();
+
+    [GeneratedRegex(@"\bFROM\s*\(\s*SELECT\b", RegexOptions.IgnoreCase, matchTimeoutMilliseconds: 1000)]
+    private static partial Regex DerivedTableRegex();
 
     /// <summary>
     /// Returns <c>true</c> when <paramref name="question"/> is empty, very short (2 words or fewer),
@@ -25,12 +31,19 @@ public static partial class FollowUpQuestionDetector
             return true;
         }
 
-        var words = question.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        var normalized = LeadingNumberPrefixRegex().Replace(question, string.Empty);
+        var words = normalized.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         if (words.Length <= 2)
         {
             return true;
         }
 
-        return FollowUpMarkerRegex().IsMatch(question);
+        return FollowUpMarkerRegex().IsMatch(normalized);
     }
+
+    /// <summary>
+    /// Returns <c>true</c> when <paramref name="sql"/> wraps a prior query inside a derived table (<c>FROM (SELECT ...)</c>).
+    /// </summary>
+    public static bool HasDerivedTableSubquery(string? sql) =>
+        !string.IsNullOrWhiteSpace(sql) && DerivedTableRegex().IsMatch(sql);
 }

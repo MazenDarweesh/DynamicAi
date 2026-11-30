@@ -433,5 +433,47 @@ namespace DynamicAI.Tests.Unit.Services
             context.Should().HaveCount(3);
             context.Select(t => t.Question).Should().Equal("هات آخر 10 فواتير", "كم عددهم؟", "هات آخر 10 فواتير");
         }
+
+        [Fact]
+        public async Task SaveTurnAsync_ColdDirectedIntegrationAndCacheHitRawIntent_ShouldDeduplicateToSingleTurn()
+        {
+            var sessionId = "dedup-cold-vs-cache-hit-session";
+            var coldRows = new List<dynamic>
+            {
+                new Dictionary<string, object> { ["Id"] = 1, ["Total"] = 500 }
+            };
+            var hitRows = new List<dynamic>
+            {
+                new Dictionary<string, object> { ["Id"] = 2, ["Total"] = 750 }
+            };
+
+            await _sut.SaveTurnAsync(
+                sessionId,
+                "هات آخر 10 فواتير",
+                "DirectedIntegration_DataRetrieval",
+                sqlExecuted: "SELECT TOP 10 TM.ID FROM Contracts AS TM",
+                resultData: coldRows,
+                pageId: 289);
+
+            var coldRead = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            var coldId = coldRead.Single().Id;
+            var coldTimestamp = coldRead.Single().CreatedAt;
+
+            await Task.Delay(15);
+
+            await _sut.SaveTurnAsync(
+                sessionId,
+                "هات آخر 10 فواتير",
+                "DataRetrieval",
+                sqlExecuted: "SELECT TOP 10 TM.ID FROM Contracts AS TM",
+                resultData: hitRows,
+                pageId: 289);
+
+            var afterRead = await _sut.GetRecentContextAsync(sessionId, limit: 5, pageId: 289);
+            afterRead.Should().ContainSingle();
+            afterRead[0].Id.Should().Be(coldId);
+            afterRead[0].CreatedAt.Should().BeAfter(coldTimestamp);
+            afterRead[0].ResultSampleJson.Should().Contain("\"Total\":750");
+        }
     }
 }

@@ -40,6 +40,10 @@ public class PromptTemplateEngineTests
         metadata.Variables.Should().Contain(v => v.Name == "company_id" && v.IsRequired);
         metadata.Variables.Should().Contain(v => v.Name == "current_date" && v.IsRequired);
         metadata.Variables.Should().Contain(v => v.Name == "current_year" && v.IsRequired);
+        metadata.Variables.Should().Contain(v => v.Name == "current_month_start" && !v.IsRequired);
+        metadata.Variables.Should().Contain(v => v.Name == "next_month_start" && !v.IsRequired);
+        metadata.Variables.Should().Contain(v => v.Name == "prev_month_start" && !v.IsRequired);
+        metadata.Variables.Should().Contain(v => v.Name == "current_year_start" && !v.IsRequired);
         metadata.Variables.Should().Contain(v => v.Name == "tail_condition" && !v.IsRequired);
         metadata.Variables.Should().Contain(v => v.Name == "page_attributes_details_listsetups" && !v.IsRequired);
     }
@@ -64,6 +68,7 @@ public class PromptTemplateEngineTests
         rendered.Should().Contain("## REQUEST CONTEXT");
         rendered.Should().Contain("CompanyId: 1");
         rendered.Should().Contain("NEVER hardcode this number in SQL");
+        rendered.Should().Contain("history_action");
         rendered.Should().Contain("WRAP_PREVIOUS");
         rendered.Should().Contain("قارنلي الفواتير");
         rendered.Should().NotContain("Q: عايز بيانات العميل لولو");
@@ -100,6 +105,7 @@ public class PromptTemplateEngineTests
         withoutOptionals.Should().NotContain("### MANDATORY SYSTEM FILTER (TailCondition)");
         withoutOptionals.Should().NotContain("### PAGE ATTRIBUTES, DETAILS & LISTSETUPS");
         withoutOptionals.Should().NotContain("### BUSINESS RULES (Must be included)");
+        withoutOptionals.Should().NotContain("Calendar Month Boundaries:");
 
         var withOptionals = await _sut.RenderAsync("unified_master", new Dictionary<string, object>
         {
@@ -107,6 +113,10 @@ public class PromptTemplateEngineTests
             ["company_id"] = 1,
             ["current_date"] = "2026-11-23",
             ["current_year"] = "2026",
+            ["current_month_start"] = "2026-11-01",
+            ["next_month_start"] = "2026-12-01",
+            ["prev_month_start"] = "2026-10-01",
+            ["current_year_start"] = "2026-01-01",
             ["page_attributes_details_listsetups"] = "PageId=244 | PageName=فواتير المبيعات",
             ["tail_condition"] = "MANDATORY FILTERS: TM.IsResale = 0",
             ["business_rules"] = "• Always filter active records"
@@ -118,6 +128,11 @@ public class PromptTemplateEngineTests
         withOptionals.Should().Contain("PageId=244 | PageName=فواتير المبيعات");
         withOptionals.Should().Contain("### BUSINESS RULES (Must be included)");
         withOptionals.Should().Contain("• Always filter active records");
+        withOptionals.Should().Contain("Calendar Month Boundaries:");
+        withOptionals.Should().Contain(">= '2026-11-01' AND < '2026-12-01'");
+        withOptionals.Should().Contain(">= '2026-10-01' AND < '2026-11-01'");
+        withOptionals.Should().Contain("'2026-01-01'");
+        withOptionals.Should().Contain("history_action");
     }
 
     [Fact]

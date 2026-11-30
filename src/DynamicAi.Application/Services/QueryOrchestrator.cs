@@ -65,7 +65,8 @@ public class QueryOrchestrator : IQueryOrchestrator
 
         var recentTurns = await _contextService.GetRecentContextAsync(sessionId, 3, request.PageId, ct);
         bool hasActiveHistory = recentTurns.Count > 0;
-        bool isFollowUp = hasActiveHistory && FollowUpQuestionDetector.IsLikelyFollowUp(request.Question);
+        bool pendingClarification = hasActiveHistory && recentTurns[^1].Intent?.Contains("Clarification", StringComparison.OrdinalIgnoreCase) == true;
+        bool isFollowUp = hasActiveHistory && (pendingClarification || FollowUpQuestionDetector.IsLikelyFollowUp(request.Question));
 
         CachedQueryResult? cachedResult = null;
         if (_queryCacheEnabled && !isFollowUp)
@@ -318,7 +319,8 @@ public class QueryOrchestrator : IQueryOrchestrator
 
             await feedbackService.AutoCaptureExampleAsync(queryLogId, request.ComID);
 
-            if (_queryCacheEnabled && !isFollowUp && !string.IsNullOrWhiteSpace(result.RewrittenSql))
+            bool effectiveIsFollowUp = isFollowUp || result.IsFollowUp || FollowUpQuestionDetector.HasDerivedTableSubquery(result.RewrittenSql);
+            if (_queryCacheEnabled && !effectiveIsFollowUp && !string.IsNullOrWhiteSpace(result.RewrittenSql))
             {
                 await queryCacheService.StoreCachedSqlAsync(
                     queryLogId,
@@ -374,7 +376,7 @@ public class QueryOrchestrator : IQueryOrchestrator
             await contextService.SaveTurnAsync(
                 sessionId,
                 request.Question,
-                result.Intent ?? nameof(IntentType.DataRetrieval),
+                "DirectedIntegration_" + (result.Intent ?? nameof(IntentType.DataRetrieval)),
                 result.RewrittenSql,
                 result.Data,
                 request.PageId);

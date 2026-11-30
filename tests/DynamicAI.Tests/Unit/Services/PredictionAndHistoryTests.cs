@@ -318,8 +318,24 @@ public class PredictionAndHistoryTests
     [InlineData("اعرض أسعار المنتجات العادية اليوم", false)]
     [InlineData("احسب إجمالي المبيعات بسعر الصرف", false)]
     [InlineData("Show top 10 sales invoices for 2025", false)]
+    [InlineData("4. رتبهم من الأكبر للأصغر حسب الإجمالي", true)]
+    [InlineData("10. رتبهم من الأكبر للأصغر", true)]
+    [InlineData("12. كم عددهم؟", true)]
+    [InlineData("فين الشهر اللي فات ؟", true)]
     public void FollowUpQuestionDetector_ShouldClassifyQuestionsAccurately(string? question, bool expectedIsFollowUp)
     {
         FollowUpQuestionDetector.IsLikelyFollowUp(question).Should().Be(expectedIsFollowUp);
+    }
+
+    [Theory]
+    [InlineData("SELECT * FROM (SELECT TOP 10 ContractID, TotalOrder FROM ContractViewWithPaid ORDER BY CreatedAt DESC) AS prev ORDER BY TotalOrder DESC", true)]
+    [InlineData("SELECT COUNT(*) FROM (\n  SELECT ContractID FROM ContractViewWithPaid\n) t", true)]
+    [InlineData("SELECT TOP 10 ContractID, TotalOrder FROM ContractViewWithPaid ORDER BY TotalOrder DESC", false)]
+    [InlineData("SELECT ContractID, (SELECT COUNT(*) FROM ContractItems) AS ItemCount FROM ContractViewWithPaid", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void FollowUpQuestionDetector_HasDerivedTableSubquery_ShouldDetectDerivedSubqueries(string? sql, bool expected)
+    {
+        FollowUpQuestionDetector.HasDerivedTableSubquery(sql).Should().Be(expected);
     }
 }

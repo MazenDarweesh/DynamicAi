@@ -20,7 +20,8 @@ public static class TailConditionBuilder
             {
                 ViewName = finalContext.MasterSetup.TableName,
                 SqlAlias = "TM",
-                Condition = CleanCondition(finalContext.MasterSetup.TailCondition)
+                Condition = CleanCondition(finalContext.MasterSetup.TailCondition),
+                PrimaryKey = finalContext.MasterSetup.PrimaryKey
             });
         }
 

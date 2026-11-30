@@ -410,6 +410,12 @@ public sealed class GoogleGenAiClient : ILlmClient
                 {
                     Type = SchemaType.STRING,
                     Nullable = true
+                },
+                ["history_action"] = new Schema
+                {
+                    Type = SchemaType.STRING,
+                    Nullable = true,
+                    Description = "Conversation history relationship: STANDALONE (independent query), WRAP_PREVIOUS, MODIFY_PARAMETER, ADD_CONDITION, or REGENERATE."
                 }
             },
             Required = ["intent", "content", "confidence", "needs_clarification"]

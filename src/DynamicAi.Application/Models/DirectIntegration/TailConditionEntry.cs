@@ -27,4 +27,10 @@ public sealed class TailConditionEntry
 
     /// <summary>The raw TailCondition expression (no leading WHERE keyword).</summary>
     public string Condition { get; init; } = string.Empty;
+
+    /// <summary>
+    /// Optional primary key column name of the source view/table (e.g. "POID" or "ContractID").
+    /// Used by the hardening visitor to preserve deterministic ordering inside derived tables.
+    /// </summary>
+    public string? PrimaryKey { get; init; }
 }

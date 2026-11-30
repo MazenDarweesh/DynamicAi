@@ -97,6 +97,11 @@ public class QueryExecutionResult
     /// Generated prediction message text for prediction-with-data responses.
     /// </summary>
     public string? PredictionMessage { get; set; }
+
+    /// <summary>
+    /// Indicates whether the query was classified as a conversation follow-up by the LLM or deterministic heuristics.
+    /// </summary>
+    public bool IsFollowUp { get; set; }
 }
 
 /// <summary>

@@ -351,7 +351,7 @@ public class QueryOrchestratorTests
         var savedTurn = await saveTurnTcs.Task;
         savedTurn.SessionId.Should().Be("sess_1");
         savedTurn.Question.Should().Be(request.Question);
-        savedTurn.Intent.Should().Be("DataRetrieval");
+        savedTurn.Intent.Should().Be("DirectedIntegration_DataRetrieval");
         savedTurn.Sql.Should().Be("SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM");
     }
 
@@ -715,5 +715,96 @@ public class QueryOrchestratorTests
         savedLog.TenantId.Should().Be("default");
         savedLog.CompanyId.Should().Be(5);
         savedLog.PageId.Should().Be(244);
+    }
+
+    [Fact]
+    public async Task HandleDirectedPageQueryAsync_WhenRecentTurnIsClarification_ShouldSkipCacheLookupAndStore()
+    {
+        var sut = CreateSut(queryCacheEnabled: true);
+        var request = CreateSampleRequest(244);
+        request.Question = "فواتير مبيعات عام 2025 في فرع الرياض";
+        var saveTurnDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult(new List<ConversationTurn>
+            {
+                new()
+                {
+                    Id = Guid.NewGuid(),
+                    SessionId = "sess_1",
+                    Question = "سؤال المستخدم: هات الفواتير | سؤال التوضيح: لأي سنة وأي فرع؟",
+                    Intent = "Clarification",
+                    SqlExecuted = null,
+                    PageId = 244
+                }
+            }));
+
+        A.CallTo(() => _contextService.SaveTurnAsync(
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+            .Invokes(() => saveTurnDone.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+
+        A.CallTo(() => _unifiedHandler.HandleAsync(request.Question, A<IntentHandlerContext>._, A<CancellationToken>._))
+            .Returns(Task.FromResult(new QueryExecutionResult
+            {
+                Data = new List<dynamic> { new { ContractID = 1 } },
+                RewrittenSql = "SELECT TOP 1000 TM.ContractID FROM ContractViewWithPaid TM",
+                Intent = "DataRetrieval",
+                PageId = 244
+            }));
+
+        var result = await sut.HandleDirectedPageQueryAsync(request);
+
+        result.IsCached.Should().BeFalse();
+
+        var completed = await Task.WhenAny(saveTurnDone.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(saveTurnDone.Task);
+
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(A<string>._, A<string>._, A<int>._, A<int?>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+
+        A.CallTo(() => _queryCacheService.StoreCachedSqlAsync(
+                A<Guid>._, A<string>._, A<string>._, A<int>._, A<string>._, A<int>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
+    }
+
+    [Theory]
+    [InlineData(true, "SELECT TOP 10 TM.ContractID FROM ContractViewWithPaid TM")]
+    [InlineData(false, "SELECT * FROM (SELECT TOP 10 TM.ContractID, TM.TotalOrder FROM ContractViewWithPaid TM ORDER BY TM.CreatedAt DESC) AS prev ORDER BY prev.TotalOrder DESC")]
+    public async Task HandleDirectedPageQueryAsync_WhenResultIsFollowUpOrUsesDerivedTableSubquery_ShouldSkipCacheStore(
+        bool resultIsFollowUp,
+        string rewrittenSql)
+    {
+        var sut = CreateSut(queryCacheEnabled: true);
+        var request = CreateSampleRequest(244);
+        request.Question = "اعرض العقود المطلوبة مرتبة تنازليا حسب الإجمالي";
+        var saveTurnDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        A.CallTo(() => _queryCacheService.TryGetCachedSqlAsync(request.Question, "default", 5, 244, A<CancellationToken>._))
+            .Returns(Task.FromResult<CachedQueryResult?>(null));
+
+        A.CallTo(() => _unifiedHandler.HandleAsync(request.Question, A<IntentHandlerContext>._, A<CancellationToken>._))
+            .Returns(Task.FromResult(new QueryExecutionResult
+            {
+                Data = new List<dynamic> { new { ContractID = 1 } },
+                RewrittenSql = rewrittenSql,
+                Intent = "DataRetrieval",
+                PageId = 244,
+                IsFollowUp = resultIsFollowUp
+            }));
+
+        A.CallTo(() => _contextService.SaveTurnAsync(
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+            .Invokes(() => saveTurnDone.TrySetResult(true))
+            .Returns(Task.CompletedTask);
+
+        await sut.HandleDirectedPageQueryAsync(request);
+
+        var completed = await Task.WhenAny(saveTurnDone.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+        completed.Should().Be(saveTurnDone.Task);
+
+        A.CallTo(() => _queryCacheService.StoreCachedSqlAsync(
+                A<Guid>._, A<string>._, A<string>._, A<int>._, A<string>._, A<int>._, A<string>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
     }
 }

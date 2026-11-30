@@ -762,11 +762,21 @@ public class UnifiedQueryHandler : IUnifiedQueryHandler
             ? string.Join("\n", finalContext.BusinessRules.Select((r, i) => $"[Rule {i + 1}]\n{r}"))
             : string.Empty;
 
+        var now = DateTime.Now;
+        var currentMonthStart = new DateTime(now.Year, now.Month, 1);
+        var nextMonthStart = currentMonthStart.AddMonths(1);
+        var prevMonthStart = currentMonthStart.AddMonths(-1);
+        var currentYearStart = new DateTime(now.Year, 1, 1);
+
         var variables = new Dictionary<string, object>
         {
             { "company_id", companyId?.ToString() ?? "0" },
-            { "current_date", DateTime.Now.ToString("yyyy-MM-dd") },
-            { "current_year", DateTime.Now.Year.ToString() }
+            { "current_date", now.ToString("yyyy-MM-dd") },
+            { "current_year", now.Year.ToString() },
+            { "current_month_start", currentMonthStart.ToString("yyyy-MM-dd") },
+            { "next_month_start", nextMonthStart.ToString("yyyy-MM-dd") },
+            { "prev_month_start", prevMonthStart.ToString("yyyy-MM-dd") },
+            { "current_year_start", currentYearStart.ToString("yyyy-MM-dd") }
         };
 
         var (_, tailBlock) = TailConditionBuilder.BuildTailConditionBlock(finalContext, isDirectedContext: context?.InjectedContext != null, _logger);
@@ -1059,6 +1069,8 @@ public class UnifiedQueryHandler : IUnifiedQueryHandler
                 sqlResult.QueryInsights.RetrievedContext?.Add($"🤖 Intent Detected: {parsedResponse.Intent}");
                 sqlResult.QueryInsights.Reasoning = parsedResponse.Content.Explanation;
                 sqlResult.Intent = parsedResponse.Intent;
+                sqlResult.IsFollowUp = parsedResponse.IsFollowUpByLlm ||
+                                       FollowUpQuestionDetector.HasDerivedTableSubquery(sqlResult.RewrittenSql);
                 sqlResult.SelfHealingUsed = selfHealingUsed;
                 sqlResult.InputTokens = totalInputTokens;
                 sqlResult.OutputTokens = totalOutputTokens;

@@ -357,4 +357,41 @@ public class SqlHardeningVisitorTests
         occurrences.Should().Be(1);
         params2.Should().ContainKey("@CurrentCompanyId").WhoseValue.Should().Be(1);
     }
+
+    [Fact]
+    public void Visit_WhenDerivedTableHasTopNWithoutOrderBy_ShouldInjectMasterPrimaryKeyOrderByDesc()
+    {
+        var tailEntries = new List<TailConditionEntry>
+        {
+            new()
+            {
+                ViewName = "PurchaseOrdersView",
+                SqlAlias = "TM",
+                Condition = "IsDeleted = 0",
+                PrimaryKey = "POID"
+            }
+        };
+
+        var sql = @"
+            SELECT *
+            FROM (
+                SELECT TOP 10 TM.POID, TM.Total
+                FROM PurchaseOrdersView TM
+                WHERE TM.DepartmentId IN (SELECT TOP 5 D.DepartmentId FROM Departments D WHERE D.IsActive = 1)
+            ) AS Sub
+            WHERE Sub.Total > 100";
+
+        var (rewritten, _) = Harden(
+            sql,
+            tailConditions: tailEntries,
+            enforceCompanyFilter: false,
+            masterViewName: "PurchaseOrdersView",
+            topRows: 1000);
+
+        var normalized = System.Text.RegularExpressions.Regex.Replace(rewritten, @"\s+", " ").Trim();
+        normalized.Should().Contain("ORDER BY TM.POID DESC");
+        var orderByOccurrences = System.Text.RegularExpressions.Regex.Matches(
+            normalized, @"\bORDER\s+BY\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase).Count;
+        orderByOccurrences.Should().Be(1);
+    }
 }

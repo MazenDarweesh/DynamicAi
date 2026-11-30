@@ -46,6 +46,13 @@ public class UnifiedLlmResponse
     [JsonPropertyName("schema_linking")]
     public List<SchemaLinkingEntry>? SchemaLinking { get; set; }
 
+    /// <summary>
+    /// Optional LLM-classified relationship to prior conversation turns:
+    /// STANDALONE, NEW, WRAP_PREVIOUS, MODIFY_PARAMETER, ADD_CONDITION, or REGENERATE.
+    /// </summary>
+    [JsonPropertyName("history_action")]
+    public string? HistoryAction { get; set; }
+
     #region Helper Properties
 
     /// <summary>
@@ -77,6 +84,16 @@ public class UnifiedLlmResponse
     [JsonIgnore]
     public bool IsPredictionWithDataRetrievalIntent =>
         Intent.Equals("PredictionWithDataRetrieval", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// True when the LLM explicitly classified this turn as a follow-up (e.g. WRAP_PREVIOUS,
+    /// MODIFY_PARAMETER, ADD_CONDITION, REGENERATE) rather than STANDALONE or NEW.
+    /// </summary>
+    [JsonIgnore]
+    public bool IsFollowUpByLlm =>
+        !string.IsNullOrWhiteSpace(HistoryAction) &&
+        !HistoryAction.Equals("STANDALONE", StringComparison.OrdinalIgnoreCase) &&
+        !HistoryAction.Equals("NEW", StringComparison.OrdinalIgnoreCase);
 
     #endregion
 }

@@ -3,6 +3,7 @@ You MUST respond with a single JSON object. ```json``` fences optional.
 JSON SCHEMA:
 {
   "intent": "DataRetrieval | Analysis | Chat | Prediction | PredictionWithDataRetrieval",
+  "history_action": "STANDALONE | WRAP_PREVIOUS | MODIFY_PARAMETER | ADD_CONDITION | REGENERATE",
   "schema_linking": [
     {
       "user_term": "Keyword or term from the user's question (Arabic or English)",
@@ -25,5 +26,6 @@ RULES:
 - For Prediction: fill "message" with the prediction analysis (use ONLY if data is already visible/contextual). Leave "sql" empty.
 - For PredictionWithDataRetrieval: fill "sql" to fetch the necessary data FIRST. Leave "message" empty.
 - ALWAYS include the "intent" field so the system knows how to process your response.
+- Set "history_action" to "STANDALONE" when independent of conversation history, or to the matching history rule when building on prior turns.
 - "confidence" reflects how confident you are in the result (0.0 = very uncertain, 1.0 = certain).
 - When "needs_clarification" is true: set "clarification_question" in Arabic (no technical DB terms), leave "content.sql" empty, and set "confidence" < 0.7.

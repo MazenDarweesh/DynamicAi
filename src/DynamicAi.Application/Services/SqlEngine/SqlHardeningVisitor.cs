@@ -21,9 +21,11 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
     private readonly int? _companyId;
     private readonly bool _enforceCompanyFilter;
     private readonly string? _masterViewName;
+    private readonly string? _masterPrimaryKey;
 
     // Maps each QuerySpecification to the ordered list of (TableName, Alias) in its FROM/JOIN clauses.
     private readonly Dictionary<QuerySpecification, List<(string TableName, string? Alias)>> _queryTables = new();
+    private readonly HashSet<QuerySpecification> _derivedTableSpecs = new();
     private readonly Stack<QuerySpecification> _queryStack = new();
 
     private QuerySpecification? _outermostQuerySpec;
@@ -37,7 +39,8 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         IEnumerable<TailConditionEntry>? tailConditions = null,
         int? companyId = null,
         bool enforceCompanyFilter = false,
-        string? masterViewName = null)
+        string? masterViewName = null,
+        string? masterPrimaryKey = null)
     {
         Parameters = parameters;
         _tenantId = tenantId;
@@ -46,16 +49,34 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         _enforceCompanyFilter = enforceCompanyFilter;
         var normalizedMaster = SqlIdentifierNormalizer.NormalizeTableName(masterViewName);
         _masterViewName = string.IsNullOrWhiteSpace(normalizedMaster) ? null : normalizedMaster;
-        _tailConditions = tailConditions?
+        var tailList = tailConditions?.ToList() ?? new List<TailConditionEntry>();
+        _tailConditions = tailList
             .Where(e => !string.IsNullOrWhiteSpace(e.Condition) &&
                         !string.IsNullOrWhiteSpace(SqlIdentifierNormalizer.NormalizeTableName(e.ViewName)))
-            .ToList() ?? new List<TailConditionEntry>();
+            .ToList();
+        var rawPrimaryKey = !string.IsNullOrWhiteSpace(masterPrimaryKey)
+            ? masterPrimaryKey
+            : tailList.FirstOrDefault(e =>
+                e.SqlAlias.Equals("TM", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(e.PrimaryKey))?.PrimaryKey;
+        var normalizedPrimaryKey = SqlIdentifierNormalizer.NormalizeTableName(rawPrimaryKey);
+        _masterPrimaryKey = string.IsNullOrWhiteSpace(normalizedPrimaryKey) ? null : normalizedPrimaryKey;
     }
 
     public override void Visit(SelectStatement node)
     {
         _outermostQuerySpec ??= node.QueryExpression as QuerySpecification;
         base.Visit(node);
+    }
+
+    public override void ExplicitVisit(QueryDerivedTable node)
+    {
+        if (node.QueryExpression is QuerySpecification derivedSpec)
+        {
+            _derivedTableSpecs.Add(derivedSpec);
+        }
+
+        base.ExplicitVisit(node);
     }
 
     public override void ExplicitVisit(QuerySpecification node)
@@ -82,6 +103,8 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
         }
 
         node.AcceptChildren(this);
+
+        TryInjectDerivedTableOrderBy(node);
 
         if (isOutermost && !_companyFilterApplied && _enforceCompanyFilter && _companyId.HasValue)
         {
@@ -120,6 +143,38 @@ public class SqlHardeningVisitor : TSqlFragmentVisitor
                 list.Add((tableName, alias));
             }
         }
+    }
+
+    private void TryInjectDerivedTableOrderBy(QuerySpecification node)
+    {
+        if (!_derivedTableSpecs.Contains(node) ||
+            node.OrderByClause != null ||
+            string.IsNullOrWhiteSpace(_masterPrimaryKey) ||
+            !HasMasterTable(node) ||
+            node.GroupByClause != null ||
+            node.TopRowFilter?.Expression is not IntegerLiteral topLit ||
+            !int.TryParse(topLit.Value, out var topN) ||
+            topN <= 0 ||
+            topN >= _topRows)
+        {
+            return;
+        }
+
+        var identifier = new MultiPartIdentifier();
+        var masterAlias = ResolveMasterAlias(node);
+        if (!string.IsNullOrWhiteSpace(masterAlias))
+        {
+            identifier.Identifiers.Add(new Identifier { Value = masterAlias });
+        }
+        identifier.Identifiers.Add(new Identifier { Value = _masterPrimaryKey });
+
+        var orderBy = new OrderByClause();
+        orderBy.OrderByElements.Add(new ExpressionWithSortOrder
+        {
+            Expression = new ColumnReferenceExpression { MultiPartIdentifier = identifier },
+            SortOrder = SortOrder.Descending
+        });
+        node.OrderByClause = orderBy;
     }
 
     private IEnumerable<QuerySpecification> ResolveCompanyFilterTargets(QuerySpecification outerNode)

@@ -105,7 +105,7 @@ public class ConversationContextService : IConversationContextService
                     x => x.PageId == turn.PageId && x.IsRelevantForContext == turn.IsRelevantForContext);
 
                 if (lastSamePageIdx >= 0 &&
-                    string.Equals(history[lastSamePageIdx].Intent, turn.Intent, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(NormalizeIntent(history[lastSamePageIdx].Intent), NormalizeIntent(turn.Intent), StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(NormalizeForDedup(history[lastSamePageIdx].Question), NormalizeForDedup(turn.Question), StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(NormalizeForDedup(history[lastSamePageIdx].SqlExecuted), NormalizeForDedup(turn.SqlExecuted), StringComparison.OrdinalIgnoreCase))
                 {
@@ -339,8 +339,21 @@ public class ConversationContextService : IConversationContextService
     }
 
     private static bool IsChatOnlyIntent(string? intent) =>
-        string.Equals(intent, "Chat", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(intent, "DirectedIntegration_Chat", StringComparison.OrdinalIgnoreCase);
+        string.Equals(NormalizeIntent(intent), "Chat", StringComparison.OrdinalIgnoreCase);
+
+    private static string NormalizeIntent(string? intent)
+    {
+        if (string.IsNullOrWhiteSpace(intent))
+        {
+            return string.Empty;
+        }
+
+        const string prefix = "DirectedIntegration_";
+        var trimmed = intent.Trim();
+        return trimmed.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            ? trimmed[prefix.Length..]
+            : trimmed;
+    }
 
     private static string NormalizeForDedup(string? value) =>
         string.IsNullOrWhiteSpace(value)

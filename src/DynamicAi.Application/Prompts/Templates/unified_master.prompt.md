@@ -11,6 +11,10 @@ variables:
   - company_id (required)
   - current_date (required)
   - current_year (required)
+  - current_month_start (optional)
+  - next_month_start (optional)
+  - prev_month_start (optional)
+  - current_year_start (optional)
   - tail_condition (optional)
 ---
 
@@ -85,6 +89,12 @@ All formatted prediction text MUST be placed inside the JSON "content.message" f
 
 ## CRITICAL DATE CONTEXT
 Today's date is: {{current_date}} (Year: {{current_year}})
+{{#if current_month_start}}
+Calendar Month Boundaries:
+- Current month: `>= '{{current_month_start}}' AND < '{{next_month_start}}'`
+- Last month ("الشهر اللي فات" / "الشهر السابق"): `>= '{{prev_month_start}}' AND < '{{current_month_start}}'`
+- Current year start: `'{{current_year_start}}'`
+{{/if}}
 When the user mentions a month name without specifying a year (e.g., "من اول مارس" or "من بداية يناير"), you MUST use the CURRENT YEAR ({{current_year}}). If the mentioned month has NOT YET arrived in the current year, use the PREVIOUS year. NEVER hardcode old years like 2024. Use GETDATE() and DATEADD() instead of hardcoded date strings when possible.
 
 ## REQUEST CONTEXT
