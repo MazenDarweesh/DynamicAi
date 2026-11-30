@@ -184,7 +184,7 @@ public class QueryOrchestratorTests
         request.Question = "هات منهم اللي فوق 50000";
         var saveTurnDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 5, 244, A<CancellationToken>._))
             .Returns(Task.FromResult(new List<ConversationTurn>
             {
                 new()
@@ -199,7 +199,7 @@ public class QueryOrchestratorTests
             }));
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .Invokes(() => saveTurnDone.TrySetResult(true))
             .Returns(Task.CompletedTask);
 
@@ -209,6 +209,7 @@ public class QueryOrchestratorTests
                 Data = new List<dynamic> { new { ContractID = 1 } },
                 RewrittenSql = "SELECT TOP 1000 TM.ContractID FROM ContractViewWithPaid TM",
                 Intent = "DataRetrieval",
+                IsFollowUp = true,
                 PageId = 244
             }));
 
@@ -242,7 +243,7 @@ public class QueryOrchestratorTests
 
         var storeDone = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 5, 244, A<CancellationToken>._))
             .Returns(Task.FromResult(new List<ConversationTurn>
             {
                 new()
@@ -293,7 +294,7 @@ public class QueryOrchestratorTests
         var saveTurnTcs = new TaskCompletionSource<(string SessionId, string Question, string Intent, string? Sql)>(
             TaskCreationOptions.RunContinuationsAsynchronously);
 
-        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 5, 244, A<CancellationToken>._))
             .Returns(Task.FromResult(new List<ConversationTurn>
             {
                 new()
@@ -331,7 +332,7 @@ public class QueryOrchestratorTests
             }));
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .Invokes(call => saveTurnTcs.TrySetResult((
                 call.GetArgument<string>(0)!,
                 call.GetArgument<string>(1)!,
@@ -432,7 +433,7 @@ public class QueryOrchestratorTests
                 CostUsd: 0.0005m)));
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .Invokes(() => saveTurnDone.TrySetResult(true))
             .Returns(Task.CompletedTask);
 
@@ -455,7 +456,7 @@ public class QueryOrchestratorTests
         await Task.Delay(50);
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -489,7 +490,8 @@ public class QueryOrchestratorTests
                 A<string?>._,
                 null,
                 244,
-                A<CancellationToken>._))
+                A<CancellationToken>._,
+                A<bool?>._))
             .MustHaveHappenedOnceExactly();
     }
 
@@ -636,7 +638,7 @@ public class QueryOrchestratorTests
         await act.Should().ThrowAsync<InteractionRequiredException>();
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .MustNotHaveHappened();
     }
 
@@ -725,7 +727,7 @@ public class QueryOrchestratorTests
         request.Question = "فواتير مبيعات عام 2025 في فرع الرياض";
         var saveTurnDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 3, 244, A<CancellationToken>._))
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess_1", 5, 244, A<CancellationToken>._))
             .Returns(Task.FromResult(new List<ConversationTurn>
             {
                 new()
@@ -740,7 +742,7 @@ public class QueryOrchestratorTests
             }));
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .Invokes(() => saveTurnDone.TrySetResult(true))
             .Returns(Task.CompletedTask);
 
@@ -794,7 +796,7 @@ public class QueryOrchestratorTests
             }));
 
         A.CallTo(() => _contextService.SaveTurnAsync(
-                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._))
+                A<string>._, A<string>._, A<string>._, A<string?>._, A<IEnumerable<dynamic>?>._, A<int?>._, A<CancellationToken>._, A<bool?>._))
             .Invokes(() => saveTurnDone.TrySetResult(true))
             .Returns(Task.CompletedTask);
 

@@ -11,11 +11,12 @@ public interface IConversationContextService
         string? sqlExecuted = null,
         dynamic? resultData = null,
         int? pageId = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool? isFollowUp = null);
 
     Task<List<ConversationTurn>> GetRecentContextAsync(
         string sessionId,
-        int limit = 3,
+        int limit = 5,
         int? pageId = null,
         CancellationToken cancellationToken = default);
 

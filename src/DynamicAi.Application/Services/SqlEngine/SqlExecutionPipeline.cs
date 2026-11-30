@@ -84,7 +84,7 @@ public class SqlExecutionPipeline : ISqlExecutionPipeline
             }
         }
 
-        _logger.LogInformation("[SqlExecutionPipeline] Executing hardened SQL (PageId={PageId})", pageId);
+        _logger.LogInformation("[SqlExecutionPipeline] Executing hardened SQL (PageId={PageId}): {Sql}", pageId, finalSql);
         IEnumerable<dynamic> executionResult;
 
         using (var execActivity = DynamicAiTelemetry.ActivitySource.StartActivity("sql.execute"))

@@ -299,6 +299,147 @@ public class PredictionAndHistoryTests
         block.Should().NotContain("شكراً لك");
     }
 
+    [Fact]
+    public void BuildConversationHistoryBlock_WhenNewStandaloneQueryStartsNewTopic_ShouldSliceOffPriorTopicChain()
+    {
+        var baseTime = new DateTime(2026, 1, 1, 13, 0, 0, DateTimeKind.Utc);
+
+        var history = new List<ConversationTurn>
+        {
+            new()
+            {
+                PageId = 244,
+                Question = "اعرض آخر 10 فواتير مشتريات",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 10 POID, SName, NetTotal FROM PoView ORDER BY POID DESC",
+                IsRelevantForContext = true,
+                IsFollowUp = false,
+                CreatedAt = baseTime
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "هات منهم اللي فوق 50000",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT * FROM (SELECT TOP 10 POID, SName, NetTotal FROM PoView ORDER BY POID DESC) AS Sub WHERE NetTotal > 50000",
+                IsRelevantForContext = true,
+                IsFollowUp = true,
+                CreatedAt = baseTime.AddMinutes(1)
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "اعرض عقود العملاء في 2025",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 1000 ContractID, CustomerName FROM ContractViewWithPaid WHERE YEAR(ContractDate) = 2025",
+                IsRelevantForContext = true,
+                IsFollowUp = false,
+                CreatedAt = baseTime.AddMinutes(2)
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "رتبهم من الأكبر للأصغر",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 1000 ContractID, CustomerName FROM ContractViewWithPaid WHERE YEAR(ContractDate) = 2025 ORDER BY ContractID DESC",
+                IsRelevantForContext = true,
+                IsFollowUp = true,
+                CreatedAt = baseTime.AddMinutes(3)
+            }
+        };
+
+        var block = ConversationHistoryFormatter.BuildConversationHistoryBlock(history, currentPageId: 244);
+
+        block.Should().Contain("[Turn 1] Q: \"رتبهم من الأكبر للأصغر\"");
+        block.Should().Contain("[Turn 2] Q: \"اعرض عقود العملاء في 2025\"");
+        block.Should().NotContain("اعرض آخر 10 فواتير مشتريات");
+        block.Should().NotContain("هات منهم اللي فوق 50000");
+        block.Should().NotContain("PoView");
+    }
+
+    [Fact]
+    public void BuildConversationHistoryBlock_WhenCountFollowUpFollowsRowQuery_ShouldKeepRowQueryAsTurn1()
+    {
+        var baseTime = new DateTime(2026, 1, 1, 14, 0, 0, DateTimeKind.Utc);
+
+        var history = new List<ConversationTurn>
+        {
+            new()
+            {
+                PageId = 244,
+                Question = "اعرض آخر 10 فواتير مشتريات",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 10 POID, SName, NetTotal FROM PoView ORDER BY POID DESC",
+                IsRelevantForContext = true,
+                IsFollowUp = false,
+                CreatedAt = baseTime
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "كم عددهم؟",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT COUNT(*) AS TotalCount FROM (SELECT TOP 10 POID, SName, NetTotal FROM PoView ORDER BY POID DESC) AS Sub",
+                IsRelevantForContext = true,
+                IsFollowUp = true,
+                CreatedAt = baseTime.AddMinutes(1)
+            }
+        };
+
+        var block = ConversationHistoryFormatter.BuildConversationHistoryBlock(history, currentPageId: 244);
+
+        block.Should().Contain("[Turn 1] Q: \"اعرض آخر 10 فواتير مشتريات\"");
+        block.Should().Contain("SQL: SELECT TOP 10 POID, SName, NetTotal FROM PoView ORDER BY POID DESC;");
+        block.Should().NotContain("كم عددهم؟");
+        block.Should().NotContain("COUNT(*)");
+    }
+
+    [Fact]
+    public void BuildConversationHistoryBlock_WhenClarificationIsAnswered_ShouldKeepClarificationAndAnswerInActiveChain()
+    {
+        var baseTime = new DateTime(2026, 1, 1, 15, 0, 0, DateTimeKind.Utc);
+
+        var history = new List<ConversationTurn>
+        {
+            new()
+            {
+                PageId = 244,
+                Question = "اعرض عقود العملاء في 2025",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 1000 ContractID FROM ContractViewWithPaid WHERE YEAR(ContractDate) = 2025",
+                IsRelevantForContext = true,
+                IsFollowUp = false,
+                CreatedAt = baseTime
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "سؤال المستخدم: هات فواتير المشتريات | سؤال التوضيح: لأي مورد؟",
+                Intent = "Clarification",
+                SqlExecuted = null,
+                IsRelevantForContext = true,
+                IsFollowUp = false,
+                CreatedAt = baseTime.AddMinutes(1)
+            },
+            new()
+            {
+                PageId = 244,
+                Question = "المورد حسين",
+                Intent = "DirectedIntegration_DataRetrieval",
+                SqlExecuted = "SELECT TOP 1000 POID, SName FROM PoView WHERE SName LIKE N'%حسين%'",
+                IsRelevantForContext = true,
+                IsFollowUp = true,
+                CreatedAt = baseTime.AddMinutes(2)
+            }
+        };
+
+        var block = ConversationHistoryFormatter.BuildConversationHistoryBlock(history, currentPageId: 244);
+
+        block.Should().Contain("[Turn 1] Q: \"المورد حسين\"");
+        block.Should().Contain("SQL: SELECT POID, SName FROM PoView WHERE SName LIKE N'%حسين%';");
+        block.Should().Contain("[Turn 2] Clarification Asked: \"سؤال المستخدم: هات فواتير المشتريات | سؤال التوضيح: لأي مورد؟\"");
+    }
+
     [Theory]
     [InlineData(null, true)]
     [InlineData("", true)]
@@ -322,9 +463,33 @@ public class PredictionAndHistoryTests
     [InlineData("10. رتبهم من الأكبر للأصغر", true)]
     [InlineData("12. كم عددهم؟", true)]
     [InlineData("فين الشهر اللي فات ؟", true)]
+    [InlineData("17. طب وبالنسبة للشهر الحالي؟", true)]
+    [InlineData(" خليها لأعلى 5 موردين بس", true)]
     public void FollowUpQuestionDetector_ShouldClassifyQuestionsAccurately(string? question, bool expectedIsFollowUp)
     {
         FollowUpQuestionDetector.IsLikelyFollowUp(question).Should().Be(expectedIsFollowUp);
+    }
+
+    [Fact]
+    public void IsPureScalarCountSql_ShouldDetectScalarCountAndExcludeGroupByOrRowQueries()
+    {
+        FollowUpQuestionDetector.IsPureScalarCountSql("SELECT COUNT(*) FROM PoView WHERE SName LIKE N'%حسين%'")
+            .Should().BeTrue();
+        FollowUpQuestionDetector.IsPureScalarCountSql("SELECT COUNT(*) AS TotalCount FROM (SELECT TOP 10 POID FROM PoView ORDER BY POID DESC) AS Sub")
+            .Should().BeTrue();
+        FollowUpQuestionDetector.IsPureScalarCountSql("SELECT TOP 1 COUNT(POID) AS [RowCount] FROM PoView")
+            .Should().BeTrue();
+
+        FollowUpQuestionDetector.IsPureScalarCountSql("SELECT SName, COUNT(*) AS Cnt FROM PoView GROUP BY SName")
+            .Should().BeFalse();
+        FollowUpQuestionDetector.IsPureScalarCountSql("SELECT COUNT(*) AS Cnt FROM PoView GROUP BY BranchId")
+            .Should().BeFalse();
+        FollowUpQuestionDetector.IsPureScalarCountSql("SELECT TOP 10 POID, SName FROM PoView ORDER BY POID DESC")
+            .Should().BeFalse();
+        FollowUpQuestionDetector.IsPureScalarCountSql("")
+            .Should().BeFalse();
+        FollowUpQuestionDetector.IsPureScalarCountSql(null)
+            .Should().BeFalse();
     }
 
     [Theory]

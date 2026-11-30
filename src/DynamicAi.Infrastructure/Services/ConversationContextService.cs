@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using DynamicAi.Application.Interfaces;
+using DynamicAi.Application.Services.Handlers;
 using DynamicAi.Domain.Entities;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration; // ✅ Added for GetValue<T>
@@ -12,6 +13,7 @@ namespace DynamicAi.Infrastructure.Services;
 
 public class ConversationContextService : IConversationContextService
 {
+    private const int MaxIrrelevantTurns = 2;
     private const int MaxSampleColumns = 8;
     private const int MaxSampleJsonChars = 2000;
 
@@ -36,7 +38,7 @@ public class ConversationContextService : IConversationContextService
         var section = configuration.GetSection("Caching:SessionMemory");
         _enabled = section.GetValue<bool>("Enabled", true);
         _ttlMinutes = section.GetValue<int>("TTLMinutes", 30);
-        _maxHistoryTurns = section.GetValue<int>("MaxHistoryTurns", 5);
+        _maxHistoryTurns = section.GetValue<int>("MaxHistoryTurns", 8);
 
         _logger.LogDebug("SessionMemory Initialized: Enabled={Enabled}, TTL={TTL}m, MaxHistory={Max}",
             _enabled, _ttlMinutes, _maxHistoryTurns);
@@ -49,16 +51,19 @@ public class ConversationContextService : IConversationContextService
         string? sqlExecuted = null,
         dynamic? resultData = null,
         int? pageId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool? isFollowUp = null)
     {
         if (!_enabled) return;
 
         try
         {
+            var cleanIntent = intent ?? string.Empty;
+
             string? sampleJson = null;
 
             // ✅ Bounded Statistical Sample logic
-            if (resultData != null && !IsChatOnlyIntent(intent))
+            if (resultData != null && !IsChatOnlyIntent(cleanIntent))
             {
                 object? resultObj = (object?)resultData;
                 _logger.LogDebug("ContextService: Processing resultData of type {Type}", resultObj?.GetType()?.Name ?? "Null");
@@ -81,11 +86,11 @@ public class ConversationContextService : IConversationContextService
                 Id = Guid.NewGuid(),
                 SessionId = sessionId,
                 Question = question,
-                Intent = intent,
+                Intent = cleanIntent,
                 SqlExecuted = sqlExecuted,
                 ResultSampleJson = sampleJson,
                 PageId = pageId,
-                IsRelevantForContext = !IsChatOnlyIntent(intent),
+                IsRelevantForContext = !IsChatOnlyIntent(cleanIntent),
                 CreatedAt = DateTime.UtcNow
             };
 
@@ -104,6 +109,13 @@ public class ConversationContextService : IConversationContextService
                 int lastSamePageIdx = history.FindLastIndex(
                     x => x.PageId == turn.PageId && x.IsRelevantForContext == turn.IsRelevantForContext);
 
+                bool followsClarification = lastSamePageIdx >= 0 &&
+                    history[lastSamePageIdx].Intent?.Contains("Clarification", StringComparison.OrdinalIgnoreCase) == true;
+                turn.HasAuthoritativeFollowUp = isFollowUp.HasValue;
+                turn.IsFollowUp = followsClarification ||
+                    FollowUpQuestionDetector.HasDerivedTableSubquery(sqlExecuted) ||
+                    (isFollowUp ?? FollowUpQuestionDetector.IsLikelyFollowUp(question));
+
                 if (lastSamePageIdx >= 0 &&
                     string.Equals(NormalizeIntent(history[lastSamePageIdx].Intent), NormalizeIntent(turn.Intent), StringComparison.OrdinalIgnoreCase) &&
                     string.Equals(NormalizeForDedup(history[lastSamePageIdx].Question), NormalizeForDedup(turn.Question), StringComparison.OrdinalIgnoreCase) &&
@@ -120,6 +132,8 @@ public class ConversationContextService : IConversationContextService
                         ResultSampleJson = turn.ResultSampleJson ?? previous.ResultSampleJson,
                         PageId = turn.PageId,
                         IsRelevantForContext = turn.IsRelevantForContext,
+                        IsFollowUp = turn.IsFollowUp,
+                        HasAuthoritativeFollowUp = turn.HasAuthoritativeFollowUp,
                         CreatedAt = turn.CreatedAt
                     };
                     history.RemoveAt(lastSamePageIdx);
@@ -133,11 +147,12 @@ public class ConversationContextService : IConversationContextService
 
                 if (history.Count > _maxHistoryTurns)
                 {
-                    history = history
-                        .OrderByDescending(x => x.CreatedAt)
-                        .Take(_maxHistoryTurns)
-                        .OrderBy(x => x.CreatedAt)
-                        .ToList();
+                    // Chat-only turns must never evict SQL/Clarification context turns.
+                    var keepRelevant = history.Where(x => x.IsRelevantForContext)
+                        .OrderByDescending(x => x.CreatedAt).Take(_maxHistoryTurns);
+                    var keepChat = history.Where(x => !x.IsRelevantForContext)
+                        .OrderByDescending(x => x.CreatedAt).Take(MaxIrrelevantTurns);
+                    history = keepRelevant.Concat(keepChat).OrderBy(x => x.CreatedAt).ToList();
                 }
 
                 _cache.Set(cacheKey, history, CreateCacheEntryOptions(sessionId));
@@ -151,7 +166,7 @@ public class ConversationContextService : IConversationContextService
             _logger.LogInformation(
                 "Context saved for session {SessionId}: Intent={Intent}, HasSql={HasSql}, HasSample={HasSample}, TotalTurns={TotalTurns}, Deduplicated={Deduplicated}",
                 sessionId.Length > 20 ? sessionId[..20] + "..." : sessionId,
-                intent,
+                cleanIntent,
                 !string.IsNullOrEmpty(sqlExecuted),
                 !string.IsNullOrEmpty(sampleJson),
                 totalTurns,
@@ -174,7 +189,7 @@ public class ConversationContextService : IConversationContextService
 
     public async Task<List<ConversationTurn>> GetRecentContextAsync(
         string sessionId,
-        int limit = 3,
+        int limit = 5,
         int? pageId = null,
         CancellationToken cancellationToken = default)
     {

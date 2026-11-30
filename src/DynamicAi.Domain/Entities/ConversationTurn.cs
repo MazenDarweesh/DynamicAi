@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 
 namespace DynamicAi.Domain.Entities
 {
@@ -34,5 +35,12 @@ namespace DynamicAi.Domain.Entities
         public int? PageId { get; set; }
 
         public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+        [NotMapped]
+        public bool IsFollowUp { get; set; }
+
+        /// <summary>True when <see cref="IsFollowUp"/> came from the LLM's history_action (authoritative), so regex heuristics must not override it.</summary>
+        [NotMapped]
+        public bool HasAuthoritativeFollowUp { get; set; }
     }
 }

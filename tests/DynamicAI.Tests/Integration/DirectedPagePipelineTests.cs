@@ -250,7 +250,7 @@ public class DirectedPagePipelineTests : IDisposable
             tenantId: "default",
             companyId: 5);
 
-        A.CallTo(() => _contextService.GetRecentContextAsync("sess-active", 3, 244, A<CancellationToken>._))
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess-active", 5, 244, A<CancellationToken>._))
             .Returns(Task.FromResult(new List<ConversationTurn>
             {
                 new()
@@ -297,7 +297,7 @@ public class DirectedPagePipelineTests : IDisposable
             tenantId: "default",
             companyId: 5);
 
-        A.CallTo(() => _contextService.GetRecentContextAsync("sess-active-standalone", 3, 244, A<CancellationToken>._))
+        A.CallTo(() => _contextService.GetRecentContextAsync("sess-active-standalone", 5, 244, A<CancellationToken>._))
             .Returns(Task.FromResult(new List<ConversationTurn>
             {
                 new()

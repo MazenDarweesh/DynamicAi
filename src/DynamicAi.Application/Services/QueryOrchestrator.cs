@@ -63,7 +63,7 @@ public class QueryOrchestrator : IQueryOrchestrator
         requestActivity?.SetTag("tenant.id", request.TenantId);
         requestActivity?.SetTag("query.log_id", queryLogId.ToString());
 
-        var recentTurns = await _contextService.GetRecentContextAsync(sessionId, 3, request.PageId, ct);
+        var recentTurns = await _contextService.GetRecentContextAsync(sessionId, 5, request.PageId, ct);
         bool hasActiveHistory = recentTurns.Count > 0;
         bool pendingClarification = hasActiveHistory && recentTurns[^1].Intent?.Contains("Clarification", StringComparison.OrdinalIgnoreCase) == true;
         bool isFollowUp = hasActiveHistory && (pendingClarification || FollowUpQuestionDetector.IsLikelyFollowUp(request.Question));
@@ -137,7 +137,7 @@ public class QueryOrchestrator : IQueryOrchestrator
 
             if (result.IsSuccess && !result.IsCached)
             {
-                PersistSuccessInBackground(request, result, isFollowUp, sessionId, queryLogId, totalDurationMs);
+                PersistSuccessInBackground(request, result, pendingClarification, sessionId, queryLogId, totalDurationMs);
             }
             else if (result.IsSuccess && result.IsCached)
             {
@@ -282,7 +282,7 @@ public class QueryOrchestrator : IQueryOrchestrator
     private void PersistSuccessInBackground(
         DirectedPageAskRequest request,
         QueryExecutionResult result,
-        bool isFollowUp,
+        bool pendingClarification,
         string sessionId,
         Guid queryLogId,
         int latencyMs)
@@ -319,7 +319,8 @@ public class QueryOrchestrator : IQueryOrchestrator
 
             await feedbackService.AutoCaptureExampleAsync(queryLogId, request.ComID);
 
-            bool effectiveIsFollowUp = isFollowUp || result.IsFollowUp || FollowUpQuestionDetector.HasDerivedTableSubquery(result.RewrittenSql);
+            // The LLM's history_action is authoritative; the pre-LLM regex guess only gates cache lookup.
+            bool effectiveIsFollowUp = pendingClarification || result.IsFollowUp || FollowUpQuestionDetector.HasDerivedTableSubquery(result.RewrittenSql);
             if (_queryCacheEnabled && !effectiveIsFollowUp && !string.IsNullOrWhiteSpace(result.RewrittenSql))
             {
                 await queryCacheService.StoreCachedSqlAsync(
@@ -338,7 +339,8 @@ public class QueryOrchestrator : IQueryOrchestrator
                 finalHandlerType,
                 result.RewrittenSql,
                 result.Data,
-                request.PageId);
+                request.PageId,
+                isFollowUp: effectiveIsFollowUp);
         });
     }
 
@@ -379,7 +381,8 @@ public class QueryOrchestrator : IQueryOrchestrator
                 "DirectedIntegration_" + (result.Intent ?? nameof(IntentType.DataRetrieval)),
                 result.RewrittenSql,
                 result.Data,
-                request.PageId);
+                request.PageId,
+                isFollowUp: false);
         });
     }
 

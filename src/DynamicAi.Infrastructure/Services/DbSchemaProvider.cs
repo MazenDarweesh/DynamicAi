@@ -116,6 +116,12 @@ public class DbSchemaProvider : IDbSchemaProvider
                     _fetchSemaphores.TryRemove(cacheKey, out _);
                 }
             });
+            if (schema.Count == 0)
+            {
+                _logger.LogWarning("[DbSchemaProvider] Targeted schema fetch returned no views; not caching to allow retry.");
+                return CloneSchemaMap(schema);
+            }
+
             _memoryCache.Set(cacheKey, schema, entryOptions);
 
             _logger.LogInformation("[DbSchemaProvider] ✅ Targeted schema fetched and cached. Views: {ViewCount}, Total columns: {ColCount}",
