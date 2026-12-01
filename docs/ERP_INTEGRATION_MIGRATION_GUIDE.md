@@ -219,8 +219,9 @@ GO
       "TotalAmount": 15400.00
     }
   ],
-  "rewrittenSql": "SELECT TOP 10 InvoiceNumber, TotalAmount FROM dbo.Invoices WHERE ComID = 1 ORDER BY InvoiceDate DESC",
+  "rewrittenSql": "SELECT TOP 10 InvoiceNumber, TotalAmount FROM dbo.Invoices WHERE ComID = @CurrentCompanyId ORDER BY InvoiceDate DESC",
   "isCached": false,
+  "isFollowUp": false,
   "cacheId": null,
   "queryLogId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
   "errorMessage": null,
@@ -286,7 +287,7 @@ GO
 
 ### ملاحظة حول أزرار التقييم (`Like / Dislike`)
 
-تقبل نقاط النهاية `POST /api/feedback/like/{queryLogId}` و `POST /api/feedback/dislike` مفتاح **`Integration`** (`X-Api-Key`) مباشرة، وبالتالي لا يلزم وضع أي مفتاح `Admin` داخل خادم الـ ERP لتشغيل أزرار 👍 / 👎.
+تقبل نقاط النهاية `POST /api/feedback/like/{queryLogId}` و `POST /api/feedback/dislike` مفتاح **`Integration`** (`X-Api-Key`) مباشرة، وبالتالي لا يلزم وضع أي مفتاح `Admin` داخل خادم الـ ERP لتشغيل أزرار 👍 / 👎 (مع إعادة محاولة تلقائية سريعة `150ms` في `FeedbackService` إذا نقر المستخدم فور استلام الرد قبل اكتمال الحفظ غير المتزامن لـ `QueryLog`).
 - بقية نقاط `FeedbackController` الإدارية (`/api/feedback/training/*` و `/api/feedback/synonyms/*`) تظل محمية بالكامل بسياسة **`AdminOnly`** (دور `Admin` فقط).
 
 ### قائمة مراجعة ما قبل التسليم والإطلاق (`Pre-Production Handoff Checklist`)
