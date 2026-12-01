@@ -19,16 +19,13 @@ When pulling the prebuilt image (`mazendarweesh/dynamicai:v2.1.0`), share **only
 ## 🚀 Production Steps (Docker)
 
 ### Step 1 — Create `DynamicAi_AppDb` Tables (Once per Environment)
-
 1. Create an empty database `DynamicAi_AppDb` (with a dedicated SQL login) on your production SQL Server.
 2. Execute `dynamicai_appdb_migration.sql` against `DynamicAi_AppDb`.
 
 ### Step 2 — Create & Fill `.env`
-
 ```bash
 cp .env.example .env
 ```
-
 Set these **required** values in `.env`:
 
 | Variable | What to Put |
@@ -45,20 +42,17 @@ Set these **required** values in `.env`:
 | `ALLOWED_HOSTS` | Production domain (e.g. `ai.company.com`) |
 
 ### Step 3 — Start Container
-
 ```bash
 docker compose -f docker-compose.prod.yml --env-file .env pull
 docker compose -f docker-compose.prod.yml --env-file .env up -d
 ```
 
 ### Step 4 — Reverse Proxy (HTTPS) & Firewall
-
 1. Put **Nginx / IIS / Traefik** in front of container port **`8080`** to terminate SSL (`https://ai.company.com`) and forward `X-Forwarded-For` + `X-Forwarded-Proto`.
    - Keep `TRUST_FORWARDED_HEADERS="true"` and `ENABLE_HTTPS_REDIRECTION="false"` (so internal container HTTP healthcheck on `:8080` succeeds).
 2. Allow outbound TCP `1433` from the DynamicAi server to the **ERP SQL Server only**.
 
 ### Step 5 — Verify
-
 ```bash
 docker compose -f docker-compose.prod.yml ps
 curl http://localhost:8080/AIQuery/ping
@@ -68,7 +62,6 @@ curl http://localhost:8080/AIQuery/ping
 ---
 
 ## 💻 Local Dev Stack (`docker-compose.yml`)
-
 ```bash
 cp .env.example .env   # set SA_PASSWORD, GEMINI_API_KEY, ERP_API_KEY, ADMIN_API_KEY
 docker compose up -d
@@ -79,11 +72,9 @@ docker compose --profile observability up -d
 ---
 
 ## 🖥️ Non-Docker Publish (IIS / Linux `systemd`)
-
 ```powershell
 npm --prefix frontend/DynamicAi.UI run build -- --configuration production
 dotnet publish src/DynamicAi.Api/DynamicAi.Api.csproj -c Release -o ./publish
 # Copy frontend/DynamicAi.UI/dist/DynamicAi.UI/browser/* into ./publish/wwwroot if hosting UI together
 ```
-
 Provide the same `.env` key names using `__` (e.g. `ConnectionStrings__AppDbContextConnection`, `Gemini__ApiKey`, `Auth__ApiKeys__0__Key`, `Auth__ApiKeys__1__Key`) as OS/IIS/systemd environment variables, with `ASPNETCORE_ENVIRONMENT=Production`.

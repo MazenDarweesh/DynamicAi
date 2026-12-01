@@ -5,6 +5,7 @@
 # Stage 1: Build .NET Backend
 # ----------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS backend-build
+ARG TARGETRID=linux-x64
 WORKDIR /src
 
 # Copy solution and project files first for layer caching
@@ -14,8 +15,8 @@ COPY src/DynamicAi.Application/DynamicAi.Application.csproj ./src/DynamicAi.Appl
 COPY src/DynamicAi.Domain/DynamicAi.Domain.csproj ./src/DynamicAi.Domain/
 COPY src/DynamicAi.Infrastructure/DynamicAi.Infrastructure.csproj ./src/DynamicAi.Infrastructure/
 
-# Restore dependencies
-RUN dotnet restore src/DynamicAi.Api/DynamicAi.Api.csproj
+# Restore dependencies for target Linux RID with PublishReadyToRun=true so crossgen2 restores
+RUN dotnet restore src/DynamicAi.Api/DynamicAi.Api.csproj -r ${TARGETRID} -p:PublishReadyToRun=true
 
 # Copy all source files
 COPY src/DynamicAi.Api/ ./src/DynamicAi.Api/
@@ -23,9 +24,10 @@ COPY src/DynamicAi.Application/ ./src/DynamicAi.Application/
 COPY src/DynamicAi.Domain/ ./src/DynamicAi.Domain/
 COPY src/DynamicAi.Infrastructure/ ./src/DynamicAi.Infrastructure/
 
-# Publish the application
+# Publish Release ReadyToRun build without debug symbols (.pdb) for faster cold start
 WORKDIR /src/src/DynamicAi.Api
-RUN dotnet publish -c Release -o /app/publish --no-restore
+RUN dotnet publish -c Release -r ${TARGETRID} --self-contained false -o /app/publish --no-restore \
+    -p:PublishReadyToRun=true -p:DebugType=None -p:DebugSymbols=false -p:UseAppHost=false
 
 # Stage 2: Final Runtime Image
 # ----------------------------------------------------------------------------
@@ -35,11 +37,8 @@ WORKDIR /app
 # Create non-root user for security
 RUN adduser --disabled-password --gecos "" appuser
 
-# Copy published .NET application
-COPY --from=backend-build /app/publish .
-
-# Set ownership to non-root user
-RUN chown -R appuser:appuser /app
+# Copy published .NET application with ownership directly (avoids duplicate chown layer)
+COPY --chown=appuser:appuser --from=backend-build /app/publish .
 
 # Switch to non-root user
 USER appuser
