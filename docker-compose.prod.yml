@@ -1,0 +1,74 @@
+services:
+  # --------------------------------------------------------------------------
+  # DynamicAI Production Service (Reverse Proxy TLS + External SQL Server)
+  # Run: docker compose -f docker-compose.prod.yml --env-file .env up -d
+  # --------------------------------------------------------------------------
+  dynamicai-app:
+    image: mazendarweesh/dynamicai:v2.1.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: dynamicai-app
+    ports:
+      - "8080:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ASPNETCORE_URLS=http://+:8080
+      - Hosting__TrustForwardedHeaders=${TRUST_FORWARDED_HEADERS:-true}
+      - Hosting__EnableHttpsRedirection=${ENABLE_HTTPS_REDIRECTION:-false}
+      - AllowedHosts=${ALLOWED_HOSTS:-*}
+      - Cors__AllowedOrigins__0=${CORS_ALLOWED_ORIGIN_0:-http://localhost:8080}
+
+      # External Production SQL Server for DynamicAi_AppDb
+      - ConnectionStrings__AppDbContextConnection=${APP_DB_CONNECTION_STRING:?APP_DB_CONNECTION_STRING is required in .env}
+      - ConnectionStrings__DefaultConnection=${PRODUCTION_DB_CONNECTION_STRING:-}
+
+      # AI models & budget
+      - Gemini__ApiKey=${GEMINI_API_KEY:?GEMINI_API_KEY is required in .env}
+      - Gemini__ChatModel=${GEMINI_CHAT_MODEL:-gemini-3.5-flash-lite}
+      - Gemini__PredictModel=${GEMINI_PREDICT_MODEL:-gemini-3.5-flash-lite}
+      - Gemini__FallbackModels__0=${GEMINI_FALLBACK_MODEL_0:-gemini-2.5-flash-lite}
+      - Gemini__FallbackModels__1=${GEMINI_FALLBACK_MODEL_1:-gemini-2.5-flash}
+      - LlmProviderPricing__DailyBudgetUsd=${DAILY_BUDGET_USD:-10.00}
+
+      # Strict auth & ERP security
+      # Always Strict in production: enforces X-Api-Key (401/403) on all endpoints except /AIQuery/ping
+      - Auth__Mode=Strict
+      - Auth__ApiKeys__0__Name=ERP-Integration
+      # Integration role: ERP queries + Like/Dislike feedback only (deliver key to ERP backend)
+      - Auth__ApiKeys__0__Role=Integration
+      - Auth__ApiKeys__0__Key=${ERP_API_KEY:?ERP_API_KEY is required in .env}
+      - Auth__ApiKeys__1__Name=Admin-Dashboard
+      # Admin role: private key for Admin Dashboard, LLM costs, query cache, and training/synonyms APIs
+      - Auth__ApiKeys__1__Role=Admin
+      - Auth__ApiKeys__1__Key=${ADMIN_API_KEY:?ADMIN_API_KEY is required in .env}
+      # Allow per-request ERP connectionString (true) over HTTPS with db_datareader, or force TenantKey (false)
+      - Integration__AllowLegacyConnectionString=${ALLOW_DYNAMIC_CONNECTION_STRING:-true}
+      # Strongly recommended in production: exact ERP SQL host/IP to block arbitrary target DB connections
+      - Integration__AllowedLegacyServers__0=${ALLOWED_LEGACY_SERVER_0:-}
+      # Per-request AST table whitelist built from ExplicitContext (Master/Detail/Dropdowns/TailConditions):
+      #   Strict (prod default) = block with SecurityException (HTTP 400) on any table outside the active page,
+      #                           preventing cross-screen data leaks and prompt-injection table probing.
+      #   AuditOnly             = log warning only without blocking (use temporarily if testing new ERP screens).
+      - Security__TableWhitelistMode=${TABLE_WHITELIST_MODE:-Strict}
+      - Database__Name=${PRODUCTION_DB_NAME:-ERP}
+
+      # Cache & session memory
+      # Bounded ExactQueryCache capacity (standalone SQL entries) and TTL expiration in days
+      - Caching__QueryCache__MaxEntries=${QUERY_CACHE_MAX_ENTRIES:-10000}
+      - Caching__QueryCache__TTLDays=${QUERY_CACHE_TTL_DAYS:-7}
+      # Max relevant SQL/clarification turns kept per session (Chat turns are capped separately)
+      - Caching__SessionMemory__MaxHistoryTurns=${SESSION_MAX_HISTORY_TURNS:-8}
+
+      # Observability (PII payload logging stays disabled in production)
+      # Enable OTLP export only if pointing OTLP_ENDPOINT at a live OpenTelemetry Collector / Aspire server
+      - Observability__OtlpEnabled=${OTLP_ENABLED:-false}
+      - Observability__OtlpEndpoint=${OTLP_ENDPOINT:-http://localhost:4317}
+      # Keeps prompts, SQL, and customer data out of telemetry attributes in production
+      - Observability__LogSensitivePayloads=false
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+    restart: unless-stopped

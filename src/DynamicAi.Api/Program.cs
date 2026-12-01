@@ -28,6 +28,11 @@ try
 
     var app = builder.Build();
 
+    if (builder.Configuration.GetValue<bool>("Hosting:TrustForwardedHeaders", false))
+    {
+        app.UseForwardedHeaders();
+    }
+
     app.UseMiddleware<CorrelationIdMiddleware>();
     app.UseSerilogRequestLogging();
     app.UseMiddleware<ExceptionHandlingMiddleware>();
@@ -39,7 +44,7 @@ try
         app.UseSwaggerUI();
     }
 
-    if (!app.Environment.IsDevelopment())
+    if (!app.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("Hosting:EnableHttpsRedirection", false))
     {
         app.UseHttpsRedirection();
     }
@@ -47,7 +52,7 @@ try
     app.UseDefaultFiles();
     app.UseStaticFiles();
 
-    app.UseCors("AllowAngularDev");
+    app.UseCors(ServiceCollectionExtensions.CorsPolicyName);
     app.UseAuthentication();
     app.UseAuthorization();
     app.UseMiddleware<LlmBudgetLimitMiddleware>();

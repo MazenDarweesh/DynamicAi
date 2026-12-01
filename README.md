@@ -83,8 +83,9 @@ ERP Client / Angular 21 POC UI (frontend/DynamicAi.UI)
 DynamicAi/
 ├── DynamicAi.sln                        # Main solution (4 src projects + DynamicAI.Tests)
 ├── Dockerfile                           # Multi-stage build (Angular 21 UI + .NET 8 API)
-├── docker-compose.yml                   # dynamicai-app + sqlserver + optional aspire-dashboard
-├── .env.example                         # Environment variable template (no secrets)
+├── docker-compose.yml                   # Local dev stack (dynamicai-app + sqlserver + optional aspire-dashboard)
+├── docker-compose.prod.yml              # Production stack (external SQL Server, Strict Auth, ForwardedHeaders, log rotation)
+├── .env.example                         # Environment variable template (dev & production, no secrets)
 ├── src/
 │   ├── DynamicAi.Domain/                # Entities & domain contracts
 │   ├── DynamicAi.Application/           # Orchestrator, UnifiedQueryHandler, QueryIrCompiler,
@@ -93,7 +94,7 @@ DynamicAi/
 │   │                                    # SandboxedSqlExecutor, TenantConnectionResolver, EF Core
 │   └── DynamicAi.Api/                   # Controllers, Middleware, Auth, Serilog/OTel setup
 ├── tests/
-│   └── DynamicAI.Tests/                 # 540 automated tests (Unit, Security Red-Team,
+│   └── DynamicAI.Tests/                 # 545 automated tests (Unit, Security Red-Team,
 │                                        # Integration, Golden Evaluation & Shadow Mode)
 ├── frontend/
 │   └── DynamicAi.UI/                    # Angular 21 POC Tester & Admin Console
@@ -159,7 +160,10 @@ docker compose --profile observability up -d
 ```powershell
 $env:DOTNET_ROLL_FORWARD = "Major"
 
-# Main test suite (540 tests: Unit, Security Red-Team, Integration, Evaluation)
+# Production Docker stack (external SQL Server, Strict Auth)
+docker compose -f docker-compose.prod.yml --env-file .env up -d
+
+# Main test suite (545 tests: Unit, Security Red-Team, Integration, Evaluation)
 dotnet test DynamicAi.sln
 
 # Isolated legacy schema tools smoke tests (10 tests)

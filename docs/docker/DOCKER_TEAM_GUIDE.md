@@ -1,69 +1,79 @@
-# 🐳 DynamicAi v2.0 Docker Team & Deployment Guide
+# DynamicAi v2.1 — Production Deployment Guide
 
 > [!IMPORTANT]
-> Never hardcode real passwords, database IPs, or Gemini/API keys inside Compose files or documentation. Always supply secrets via `.env` (gitignored) or your secret manager.
+> Never store real passwords, Gemini keys, or API keys in Git or `appsettings.json`. All production secrets go only in `.env` on the target server.
 
 ---
 
-## 📋 Current Compose Architecture (`docker-compose.yml`)
+## 📦 Files to Hand Off to the Deployer
 
-Since Phase 4, **Qdrant has been completely removed** from the DynamicAi runtime. The root [docker-compose.yml](../../docker-compose.yml) defines:
+When pulling the prebuilt image (`mazendarweesh/dynamicai:v2.1.0`), share **only these 4 files** (no source code needed):
 
-- **`dynamicai-app`** (`mazendarweesh/dynamicai:v2.0.0`, built from root [Dockerfile](../../Dockerfile)): Combined .NET 8 API + Angular 21 UI served on port `8080:8080` (`appuser` non-root).
-- **`sqlserver`** (`mcr.microsoft.com/mssql/server:2022-latest`): Local SQL Server for `DynamicAi_AppDb` (EF Core logs, feedback, LLM costs) exposed on `1434:1433` with `sqlcmd` healthcheck.
-- **`aspire-dashboard`** (`mcr.microsoft.com/dotnet/aspire-dashboard:latest`, optional `--profile observability`): Local OpenTelemetry UI on port `18888` (`http://localhost:18888`) and OTLP gRPC receiver on `4317:18889`.
+1. `docker-compose.prod.yml`
+2. `.env.example` *(all optional tuning settings are documented inside it)*
+3. `dynamicai_appdb_migration.sql` *(idempotent SQL script for `DynamicAi_AppDb`)*
+4. `DOCKER_TEAM_GUIDE.md` *(this runbook)*
 
 ---
 
-## ⚙️ Step 1: Configure `.env`
+## 🚀 Production Steps (Docker)
 
-Copy `.env.example` to `.env` in the repository root and replace all placeholder values:
+### Step 1 — Create `DynamicAi_AppDb` Tables (Once per Environment)
+1. Create an empty database `DynamicAi_AppDb` (with a dedicated SQL login) on your production SQL Server.
+2. Execute `dynamicai_appdb_migration.sql` against `DynamicAi_AppDb`.
 
+### Step 2 — Create & Fill `.env`
 ```bash
-# Local SQL Server container password (used by sqlserver & AppDbContextConnection)
-SA_PASSWORD="<STRONG_SA_PASSWORD>"
+cp .env.example .env
+```
+Set these **required** values in `.env`:
 
-# Default / fallback target ERP database connection string (use a db_datareader login)
-PRODUCTION_DB_CONNECTION_STRING="Server=<SQL_HOST>;Database=<ERP_DB>;User Id=dynamicai_readonly;Password=<READONLY_PASSWORD>;MultipleActiveResultSets=True;TrustServerCertificate=True;"
-PRODUCTION_DB_NAME="QualityControl"
+| Variable | What to Put |
+| :--- | :--- |
+| `ASPNETCORE_ENVIRONMENT` | `Production` |
+| `APP_DB_CONNECTION_STRING` | Connection string to production `DynamicAi_AppDb` |
+| `GEMINI_API_KEY` | Production Google Gemini API key |
+| `ERP_API_KEY` | Strong random 32+ char key *(role `Integration` — give this to ERP backend)* |
+| `ADMIN_API_KEY` | Different strong random 32+ char key *(role `Admin` — keep private)* |
+| `DAILY_BUDGET_USD` | Daily LLM spend cap in USD (recommended: `10.00`+) |
+| `ALLOWED_LEGACY_SERVER_0` | ERP SQL Server IP/hostname *(prevents arbitrary DB connections)* |
+| `TABLE_WHITELIST_MODE` | `AuditOnly` for day-1 rollout, then `Strict` |
+| `ALLOWED_HOSTS` | Production domain (e.g. `ai.company.com`) |
 
-# Google Gemini API key
-GEMINI_API_KEY="<YOUR_GEMINI_API_KEY>"
+### Step 3 — Start Container
+```bash
+docker compose -f docker-compose.prod.yml --env-file .env pull
+docker compose -f docker-compose.prod.yml --env-file .env up -d
+```
 
-# Strict API Key Auth & Dynamic ERP Integration
-AUTH_MODE="Strict"
-ERP_API_KEY="<STRONG_RANDOM_ERP_API_KEY>"
-ADMIN_API_KEY="<STRONG_RANDOM_ADMIN_API_KEY>"
-ALLOW_DYNAMIC_CONNECTION_STRING="true"
+### Step 4 — Reverse Proxy (HTTPS) & Firewall
+1. Put **Nginx / IIS / Traefik** in front of container port **`8080`** to terminate SSL (`https://ai.company.com`) and forward `X-Forwarded-For` + `X-Forwarded-Proto`.
+   - Keep `TRUST_FORWARDED_HEADERS="true"` and `ENABLE_HTTPS_REDIRECTION="false"` (so internal container HTTP healthcheck on `:8080` succeeds).
+2. Allow outbound TCP `1433` from the DynamicAi server to the **ERP SQL Server only**.
 
-# Optional: Enable OpenTelemetry export to .NET Aspire Dashboard
-Observability__OtlpEnabled="false"
-Observability__OtlpEndpoint="http://aspire-dashboard:18889"
+### Step 5 — Verify
+```bash
+docker compose -f docker-compose.prod.yml ps
+curl http://localhost:8080/AIQuery/ping
+# Expected: 200 OK -> {"message":"Pong",...}
 ```
 
 ---
 
-## 🚀 Step 2: Start Containers
-
+## 💻 Local Dev Stack (`docker-compose.yml`)
 ```bash
-# Standard stack (dynamicai-app + sqlserver)
+cp .env.example .env   # set SA_PASSWORD, GEMINI_API_KEY, ERP_API_KEY, ADMIN_API_KEY
 docker compose up -d
-
-# With .NET Aspire Dashboard (set Observability__OtlpEnabled=true in .env)
+# Optional OpenTelemetry UI on http://localhost:18888 (set OTLP_ENABLED=true):
 docker compose --profile observability up -d
 ```
 
 ---
 
-## 🔧 Operational Notes & Troubleshooting
-
-1. **Non-Root User & Port `8080`:** `Dockerfile` runs as `appuser`, which cannot bind to port `80`. Keep `ASPNETCORE_URLS=http://+:8080` and map host ports (`8080:8080` or `9090:8080` if `8080` is occupied on the host).
-2. **Container Healthcheck:** `aspnet:8.0` does not include `curl`. The root `Dockerfile` uses bash `/dev/tcp/127.0.0.1/8080` against `GET /aiquery/ping`.
-3. **External Network (Shared Server Deployments):** If deploying alongside an external ERP SQL container on an existing Docker network, configure an external `networks:` block in a Compose override rather than editing tracked secrets.
-4. **Logs & Verification:**
-
-```bash
-docker compose ps
-docker logs dynamicai-app --tail 100 -f
-curl http://localhost:8080/AIQuery/ping
+## 🖥️ Non-Docker Publish (IIS / Linux `systemd`)
+```powershell
+npm --prefix frontend/DynamicAi.UI run build -- --configuration production
+dotnet publish src/DynamicAi.Api/DynamicAi.Api.csproj -c Release -o ./publish
+# Copy frontend/DynamicAi.UI/dist/DynamicAi.UI/browser/* into ./publish/wwwroot if hosting UI together
 ```
+Provide the same `.env` key names using `__` (e.g. `ConnectionStrings__AppDbContextConnection`, `Gemini__ApiKey`, `Auth__ApiKeys__0__Key`, `Auth__ApiKeys__1__Key`) as OS/IIS/systemd environment variables, with `ASPNETCORE_ENVIRONMENT=Production`.

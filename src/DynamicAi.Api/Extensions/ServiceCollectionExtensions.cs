@@ -12,6 +12,8 @@ using DynamicAi.Infrastructure.Repositories;
 using DynamicAi.Infrastructure.Services;
 using Google.GenAI;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 
 namespace DynamicAi.Api.Extensions;
@@ -21,6 +23,7 @@ namespace DynamicAi.Api.Extensions;
 /// </summary>
 public static class ServiceCollectionExtensions
 {
+    public const string CorsPolicyName = "DynamicAiCors";
     public static IServiceCollection AddDynamicAiServices(this IServiceCollection services, IConfiguration configuration)
     {
         services
@@ -120,17 +123,34 @@ public static class ServiceCollectionExtensions
                 policy => policy.RequireRole("Admin"));
         });
 
+        services.Configure<ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+            if (configuration.GetValue<bool>("Hosting:TrustForwardedHeaders", false))
+            {
+                options.KnownNetworks.Clear();
+                options.KnownProxies.Clear();
+            }
+        });
+
         services.AddControllers();
         services.AddEndpointsApiExplorer();
         services.AddSwaggerGen();
 
+        var configuredOrigins = configuration.GetSection("Cors:AllowedOrigins")
+            .Get<string[]>()?
+            .Where(o => !string.IsNullOrWhiteSpace(o))
+            .Select(o => o.Trim())
+            .ToArray();
+        var allowedOrigins = configuredOrigins is { Length: > 0 }
+            ? configuredOrigins
+            : ["http://localhost:4200", "http://localhost:8080"];
+
         services.AddCors(options =>
         {
-            options.AddPolicy("AllowAngularDev", policy =>
+            options.AddPolicy(CorsPolicyName, policy =>
             {
-                policy.WithOrigins(
-                    "http://localhost:4200",
-                    "http://localhost:8080")
+                policy.WithOrigins(allowedOrigins)
                     .AllowAnyMethod()
                     .AllowAnyHeader();
             });
