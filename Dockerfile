@@ -44,8 +44,11 @@ RUN dotnet publish -c Release -r ${TARGETRID} --self-contained false -o /app/pub
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
 
-# Create non-root user for security
-RUN adduser --disabled-password --gecos "" appuser
+# Create non-root user and pre-create writable runtime directories (App_Data, logs)
+# before copying published binaries so single-layer COPY --chown avoids duplicate layers
+RUN adduser --disabled-password --gecos "" appuser \
+    && mkdir -p /app/App_Data /app/logs /home/appuser/.aspnet/DataProtection-Keys \
+    && chown -R appuser:appuser /app /home/appuser
 
 # Copy published .NET application with ownership directly (avoids duplicate chown layer)
 COPY --chown=appuser:appuser --from=backend-build /app/publish .
@@ -56,7 +59,8 @@ USER appuser
 # Expose port (Kestrel default for non-root)
 EXPOSE 8080
 
-# Set environment variables
+# Set environment variables (clear base ASPNETCORE_HTTP_PORTS to avoid override warning)
+ENV ASPNETCORE_HTTP_PORTS=
 ENV ASPNETCORE_URLS=http://+:8080
 ENV ASPNETCORE_ENVIRONMENT=Production
 
