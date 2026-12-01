@@ -1,3 +1,13 @@
+# ============================================================================
+# DynamicAI Production Compose Stack
+# ============================================================================
+# RELEASE & AI MAINTAINER NOTE — See `.agent/rules/release-and-docker.md` &
+# `docs/docker/DOCKER_TEAM_GUIDE.md`:
+#   - Before tagging/deploying a new release: run `dotnet test DynamicAi.sln`,
+#     regenerate `docs/docker/dynamicai_appdb_migration.sql` if EF migrations
+#     changed, and bump the `mazendarweesh/dynamicai:<tag>` version everywhere.
+#   - Never hardcode secrets here or in `appsettings.json`; supply via `.env`.
+# ============================================================================
 services:
   # --------------------------------------------------------------------------
   # DynamicAI Production Service (.NET 8 API-Only, Reverse Proxy TLS + External SQL)

@@ -1,6 +1,16 @@
 # ============================================================================
 # DynamicAI - Multi-Stage Dockerfile (.NET 8 API-Only Production Image)
 # ============================================================================
+# RELEASE & AI MAINTAINER NOTE — Read `.agent/rules/release-and-docker.md` and
+# `docs/docker/DOCKER_BUILD_GUIDE.md` before modifying or releasing a new tag:
+#   1. Run full test suite first (`dotnet test DynamicAi.sln --no-restore`).
+#   2. Keep this image API-only (never copy `frontend/`; keep it in `.dockerignore`).
+#   3. Stay on Debian `aspnet:8.0` for full Arabic ICU & SqlClient compatibility.
+#   4. Keep `PublishReadyToRun=true` on both restore & publish, `-p:DebugType=None`,
+#      and single-layer `COPY --chown=appuser:appuser` (no extra `RUN chown -R`).
+#   5. If EF Core migrations changed, regenerate `docs/docker/dynamicai_appdb_migration.sql`
+#      and bump the image tag across `docker-compose*.yml` & `docs/docker/*`.
+# ============================================================================
 
 # Stage 1: Build .NET Backend
 # ----------------------------------------------------------------------------
