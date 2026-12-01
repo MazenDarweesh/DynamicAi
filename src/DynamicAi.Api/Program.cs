@@ -33,6 +33,12 @@ try
         app.UseForwardedHeaders();
     }
 
+    var pathBase = builder.Configuration["Hosting:PathBase"]?.Trim();
+    if (!string.IsNullOrWhiteSpace(pathBase))
+    {
+        app.UsePathBase(pathBase.StartsWith('/') ? pathBase : "/" + pathBase);
+    }
+
     app.UseMiddleware<CorrelationIdMiddleware>();
     app.UseSerilogRequestLogging();
     app.UseMiddleware<ExceptionHandlingMiddleware>();
@@ -49,8 +55,11 @@ try
         app.UseHttpsRedirection();
     }
 
-    app.UseDefaultFiles();
-    app.UseStaticFiles();
+    if (!string.IsNullOrWhiteSpace(app.Environment.WebRootPath) && Directory.Exists(app.Environment.WebRootPath))
+    {
+        app.UseDefaultFiles();
+        app.UseStaticFiles();
+    }
 
     app.UseCors(ServiceCollectionExtensions.CorsPolicyName);
     app.UseAuthentication();

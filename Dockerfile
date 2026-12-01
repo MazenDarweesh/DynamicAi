@@ -1,22 +1,8 @@
 # ============================================================================
-# DynamicAI - Multi-Stage Dockerfile
-# Combines Angular Frontend + .NET 8 Backend in a single image
+# DynamicAI - Multi-Stage Dockerfile (.NET 8 API-Only Production Image)
 # ============================================================================
 
-# Stage 1: Build Angular Frontend
-# ----------------------------------------------------------------------------
-FROM node:20-alpine AS frontend-build
-WORKDIR /app/frontend
-
-# Copy package files first for better layer caching
-COPY frontend/DynamicAi.UI/package*.json ./
-RUN npm ci --legacy-peer-deps
-
-# Copy Angular source and build
-COPY frontend/DynamicAi.UI/ .
-RUN npm run build -- --configuration production
-
-# Stage 2: Build .NET Backend
+# Stage 1: Build .NET Backend
 # ----------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/sdk:8.0 AS backend-build
 WORKDIR /src
@@ -41,7 +27,7 @@ COPY src/DynamicAi.Infrastructure/ ./src/DynamicAi.Infrastructure/
 WORKDIR /src/src/DynamicAi.Api
 RUN dotnet publish -c Release -o /app/publish --no-restore
 
-# Stage 3: Final Runtime Image
+# Stage 2: Final Runtime Image
 # ----------------------------------------------------------------------------
 FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
 WORKDIR /app
@@ -51,10 +37,6 @@ RUN adduser --disabled-password --gecos "" appuser
 
 # Copy published .NET application
 COPY --from=backend-build /app/publish .
-
-# Copy Angular static files to wwwroot
-# Note: Angular 17+ outputs to dist/<project-name>/browser
-COPY --from=frontend-build /app/frontend/dist/DynamicAi.UI/browser ./wwwroot
 
 # Set ownership to non-root user
 RUN chown -R appuser:appuser /app

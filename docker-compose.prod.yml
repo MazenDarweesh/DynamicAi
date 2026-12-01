@@ -1,6 +1,6 @@
 services:
   # --------------------------------------------------------------------------
-  # DynamicAI Production Service (Reverse Proxy TLS + External SQL Server)
+  # DynamicAI Production Service (.NET 8 API-Only, Reverse Proxy TLS + External SQL)
   # Run: docker compose -f docker-compose.prod.yml --env-file .env up -d
   # --------------------------------------------------------------------------
   dynamicai-app:
@@ -14,6 +14,8 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Production
       - ASPNETCORE_URLS=http://+:8080
+      # Optional sub-path prefix (leave empty at root domain; set e.g. "/ai" behind sub-path proxy)
+      - Hosting__PathBase=${PATH_BASE:-}
       - Hosting__TrustForwardedHeaders=${TRUST_FORWARDED_HEADERS:-true}
       - Hosting__EnableHttpsRedirection=${ENABLE_HTTPS_REDIRECTION:-false}
       - AllowedHosts=${ALLOWED_HOSTS:-*}

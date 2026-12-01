@@ -40,6 +40,17 @@ public class ProductionConfigurationTests
     }
 
     [Fact]
+    public void AppSettings_ShouldHaveSafeProductionHostingDefaults()
+    {
+        var path = Path.Combine(ResolveRepoRoot(), "src", "DynamicAi.Api", "appsettings.json");
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var hosting = doc.RootElement.GetProperty("Hosting");
+
+        hosting.GetProperty("PathBase").GetString().Should().BeEmpty();
+        hosting.GetProperty("EnableHttpsRedirection").GetBoolean().Should().BeFalse();
+    }
+
+    [Fact]
     public void AddDynamicAiServices_WithConfiguredCorsOrigins_ShouldRegisterCustomOrigins()
     {
         var config = new ConfigurationBuilder()

@@ -1,9 +1,9 @@
 services:
   # --------------------------------------------------------------------------
-  # DynamicAI Application (Backend + Frontend)
+  # DynamicAI Application (.NET 8 API-Only; run Angular POC locally via npm start)
   # --------------------------------------------------------------------------
   dynamicai-app:
-    image: mazendarweesh/dynamicai:v2.0.0
+    image: mazendarweesh/dynamicai:v2.1.0
     build:
       context: .
       dockerfile: Dockerfile
@@ -13,6 +13,7 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=${ASPNETCORE_ENVIRONMENT:-Development}
       - ASPNETCORE_URLS=http://+:8080
+      - Hosting__PathBase=${PATH_BASE:-}
       - Hosting__TrustForwardedHeaders=${TRUST_FORWARDED_HEADERS:-false}
       - Hosting__EnableHttpsRedirection=${ENABLE_HTTPS_REDIRECTION:-false}
       - AllowedHosts=${ALLOWED_HOSTS:-*}

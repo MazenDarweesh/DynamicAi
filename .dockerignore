@@ -15,11 +15,9 @@
 **/obj/
 **/out/
 
-# Node.js
+# Frontend (POC UI is not shipped inside the API-only production image)
+frontend/
 **/node_modules/
-
-# Angular build output (we build inside Docker)
-frontend/DynamicAi.UI/dist/
 
 # Logs
 logs/
